@@ -52,6 +52,7 @@ from rfx import Box, DebyePole, GaussianPulse, Simulation
 from rfx.materials.lorentz import lorentz_pole
 import rfx.measurement.decay as decay_mod
 import rfx.stepping.graded_loop as nonuniform_mod
+from rfx.stepping import plane_blocks
 import rfx.stepping.uniform_loop as simulation_mod
 
 _LOOPS = {simulation_mod: "_single_step"}
@@ -271,6 +272,7 @@ def _record_graded(sim, run_kwargs):
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(nonuniform_mod, "_build_nu_scan", built)
         patch.setattr(nonuniform_mod, "recorded_scan", scanned)
+        patch.setattr(plane_blocks, "recorded_scan", scanned)
         patch.setattr(nonuniform_mod, "jax", SimpleNamespace(**{**vars(jax), "jit": graded_jit}))
         patch.setattr(decay_mod, "jax", SimpleNamespace(**{**vars(jax), "jit": decay_jit}))
         result = sim.run(**({"compute_s_params": False} | run_kwargs))

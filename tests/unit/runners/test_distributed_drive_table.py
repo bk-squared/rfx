@@ -6,13 +6,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from jax.sharding import Mesh
 
 from rfx import Box, DebyePole, Simulation
-from rfx.model.electric_metrics import material_drive_scales
 from rfx.model.source_coefficients import drive_table, weight_drive_columns
 from rfx.runners import distributed_nu as runner
-from rfx.stepping.rank import mesh_ranks
 
 
 def _bits(a, b):
@@ -106,13 +103,13 @@ def test_t2_nonowner_series_are_zero(monkeypatch):
     """Inspect the actual scan table too: an injection mask can hide bad storage.
     x=10 mm is inside rank 0's 11 owned rows (21 total x nodes).
     """
-    original = runner.lax.scan
+    original = jax.lax.scan
     seen = []
     def scan(fn, init, xs, *args, **kwargs):
         if isinstance(init, dict) and 'fdtd' in init and xs[1].ndim == 3:
             jax.debug.callback(lambda table: seen.append(np.asarray(table)), xs[1])
         return original(fn, init, xs, *args, **kwargs)
-    monkeypatch.setattr(runner, 'lax', SimpleNamespace(**{**vars(jax.lax), 'scan': scan}))
+    monkeypatch.setattr(jax.lax, 'scan', scan)
     sim, _ = _scene()
     np.asarray(_forward(sim, None, 2))
     jax.effects_barrier()
@@ -120,26 +117,6 @@ def test_t2_nonowner_series_are_zero(monkeypatch):
     assert seen[0].shape == (12, 2, 1)
     assert np.any(seen[0][:, 0, 0] != 0)
     assert np.all(seen[0][:, 1, 0] == 0)
-
-
-def test_t3_local_material_read():
-    mesh = Mesh(np.array(jax.devices('cpu')[:2]), ('x',))
-    ranks = mesh_ranks(mesh)
-    eps = jnp.arange(8 * 3 * 3, dtype=jnp.float32).reshape(8, 3, 3) / 20 + 1
-    sigma = jnp.full_like(eps, .02)
-    drives = ((0, 0, (2, 1, 1), 'ez', 1e-9, 0.),
-              (1, 0, (1, 1, 1), 'ey', 1e-9, 0.))
-    grid = SimpleNamespace(nx=8, nx_per_rank=4, nx_local=4,
-                           e_cell_sizes=(None, None, None), high_wall=(False,) * 3)
-    call = partial(material_drive_scales, mesh=mesh, drives=drives, dt=1e-12, ranks=ranks, grid=grid)
-    local = jax.jit(partial(call, reduce_devices=False))
-    values = np.asarray(local(eps, sigma))
-    replicated = np.asarray(jax.jit(call)(eps, sigma))
-    _bits(values[[0, 1], [0, 1]], replicated)
-    _bits(values[[1, 0], [0, 1]], np.zeros(2, np.float32))
-    hlo = local.lower(eps, sigma).compile().as_text()
-    import re
-    assert not re.search(r'\s(?:all-reduce|all-gather|all-to-all|collective-permute)(?:-start|-done)?\(', hlo)
 
 
 @pytest.mark.parametrize('steps', [12, 13, 48, 500])

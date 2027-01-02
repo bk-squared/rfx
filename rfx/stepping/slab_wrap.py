@@ -12,46 +12,10 @@ from rfx.core.yee import FDTDState
 from rfx.stepping.graded import make_graded_step
 from rfx.stepping.rank import rank_shard_map
 from rfx.stepping.remat import segmented_scan
+from rfx.stepping.scan import step_scan
 from rfx.stepping.sequence import HookPoint
 from rfx.stepping.slab import cut, cut_pole_coeffs, cut_poles, place, material_kind
 from rfx.stepping.slab_measurements import _nodes, cut_probe_table, local_table, table_metadata
-
-
-def select_step(*, cpml=False, debye=False, lorentz=False, ports=False,
-                dft=False, flux=False, ntff=False, pmc=False, periodic_x=False,
-                point_sources=True, point_probes=True, pec=True):
-    """Wrap graded PEC and CPML, including Debye/Lorentz pole media."""
-    kind = "wrapped" if (pec and point_sources and point_probes and not any((
-        dft, flux, ntff, pmc, periodic_x))) else "legacy"
-    if ports and kind != 'wrapped':
-        raise NotImplementedError('Graded multi-device ports require the wrapped step; PMC and periodic x are not supported.')
-    return kind
-
-
-def record_step_kind(grid, debye_spec, lorentz_spec, boundary_spec, *, ports=False):
-    """Record the runner's choice before any slab operands are staged."""
-    if grid.step_kind is not None:
-        return grid
-    return grid._replace(step_kind=select_step(
-        cpml=bool(grid.cpml_layers), debye=debye_spec is not None,
-        lorentz=lorentz_spec is not None, pmc=bool(boundary_spec.pmc_faces()), ports=ports))
-
-
-def runner_step_kind(grid, *, sheet=None, **flags):
-    """The step a direct runner call takes: the one the grid recorded, else the decision from flags.
-
-    The legacy step has no sheet operator, so a surface-impedance sheet
-    context is refused here, where the legacy kind is chosen, before any step.
-    """
-    step_kind = grid.step_kind
-    if step_kind is None:
-        step_kind = select_step(**flags)
-    if flags.get('ports') and step_kind != 'wrapped':
-        raise NotImplementedError('Graded multi-device ports require the wrapped step; PMC and periodic x are not supported.')
-    if step_kind != 'wrapped':
-        from rfx.materials.thin_conductor import refuse_f0_sheets
-        refuse_f0_sheets((), "graded multi-device legacy step", context=sheet)
-    return step_kind
 
 
 def _place(value, mesh):
@@ -65,6 +29,8 @@ def cut_drives(drives, layout, mesh, *, waveforms, per_rank=False):
     ``per_rank=True`` the slab-built ``(n_steps, n_devices * n_src)`` table on
     ``P(None, 'x')`` whose rank block is zero for sources that rank does not own.
     """
+    if getattr(drives, 'factors', None):
+        raise ValueError('a drive table that shares pulses cannot be cut into slabs; build it with one waveform per source')
     routed = {component: _nodes(indices, layout)
               for component, indices in drives.nodes.items()}
     wave_rows = []
@@ -265,31 +231,34 @@ def reduce(records, state, layout, *, gather=True):
 
 
 def run_steps(carry, invariants, waves, ranks, advance, *, n_steps, n_warmup, checkpoint_every,
-              compile_loop=jax.jit, scan_loop=jax.lax.scan, owned_start=False):
+              compile_loop=jax.jit, scan_loop=step_scan, owned_start=False):
     """Drive canonical slab steps, including warmup and checkpoint segments.
 
-    ``owned_start`` lets an untraced loop write into the starting E, H and absorber
-    arrays, which are deleted. Pass it only where each of them has its own buffers
-    and no caller keeps one. The graded path starts all six fields from one array.
+    An untraced loop writes into the starting record arrays, which are deleted.
+    ``owned_start`` extends that to the starting E, H and absorber arrays. Pass it
+    only where each of them has its own buffers and no caller keeps one. The graded
+    path starts all six fields from one array.
     """
     check_map_count()
     from rfx.core.jax_utils import _REGION
-    owned = {}
+    owned, carry = {}, dict(carry)
+    if 'records' in carry:
+        owned['records'] = carry.pop('records')
     if owned_start:
-        if _REGION.get() is None and not any(
-                isinstance(a, jax.core.Tracer) for a in jax.tree.leaves((carry, invariants, waves, ranks))):
-            compile_loop = partial(compile_loop, donate_argnums=(4,))
-        owned = {'fields': tuple(carry['fdtd'][:6]), 'psi': carry.get('cpml')}
-        carry = {key: value for key, value in carry.items() if key != 'cpml'}
+        owned['fields'] = tuple(carry['fdtd'][:6])
+        if 'cpml' in carry:
+            owned['cpml'] = carry.pop('cpml')
         carry['fdtd'] = carry['fdtd']._replace(**dict.fromkeys(carry['fdtd']._fields[:6]))
+    if owned and _REGION.get() is None and not any(
+            isinstance(a, jax.core.Tracer) for a in jax.tree.leaves((carry, invariants, waves, ranks, owned))):
+        compile_loop = partial(compile_loop, donate_argnums=(4,))
 
     @compile_loop
     def run_fn(carry, invariants, waves, ranks, owned):
-        if owned:
+        carry = {**carry, **{key: value for key, value in owned.items() if key != 'fields'}}
+        if 'fields' in owned:
             state = carry['fdtd']
-            carry = dict(carry, fdtd=state._replace(**dict(zip(state._fields[:6], owned['fields']))))
-            if owned['psi'] is not None:
-                carry['cpml'] = owned['psi']
+            carry['fdtd'] = state._replace(**dict(zip(state._fields[:6], owned['fields'])))
         step = partial(advance, invariants=invariants, ranks=ranks)
         xs = (jnp.arange(n_steps, dtype=jnp.int32), waves)
         warm = None

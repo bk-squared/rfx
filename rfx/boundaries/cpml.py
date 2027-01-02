@@ -17,20 +17,22 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 import numpy as np
+from jax.errors import ConcretizationTypeError
 
 from rfx.core.yee import EPS_0, MU_0, si_value_eps_r_grad, h_neighbor
 from rfx.boundaries._cpml_slab import ALL_FACES, selected_faces, slab_neighbor, apply_ordered, face_windows, owned_psi, store_psi, cpml_grid_metadata
-from rfx.core.jax_utils import is_tracer
+from rfx.core.jax_utils import eager_setup, holds_everywhere, is_plain_call, is_tracer, setup_zeros
 
 
 class CPMLParams(NamedTuple):
     """CPML profile parameters for one axis direction.
 
-    ``alpha`` is the complex-frequency shift of the CPML profile.
+    ``alpha`` is the complex-frequency shift of the CPML profile. ``kappa`` of
+    ``None`` is a coordinate that is not stretched (:func:`without_unit_kappa`).
     """
 
     sigma: jnp.ndarray
-    kappa: jnp.ndarray
+    kappa: jnp.ndarray | None
     alpha: jnp.ndarray
     b: jnp.ndarray
     c: jnp.ndarray
@@ -113,16 +115,35 @@ PEAK_SHIFT = 0.05
 PEAK_SHIFT_BAND_HZ = 1e9
 
 
-def band_peak_shift(freq_max) -> float:
+def band_peak_shift(freq_max, dtype=None) -> float:
     """Peak frequency shift alpha (S/m) of the absorber for a model up to ``freq_max``.
 
     Well below alpha / (2 pi eps_0), 0.9 GHz for 0.05 S/m, the stretched layer
     stops absorbing. Below 1 GHz the shift therefore follows ``freq_max``, so
     a model at 100 MHz has the absorber of the same model at 1 GHz, scaled.
+    A traced ``freq_max`` keeps its derivative, which is zero from 1 GHz on, and computes in ``dtype`` where given.
     """
-    if freq_max is None or freq_max >= PEAK_SHIFT_BAND_HZ:
-        return PEAK_SHIFT
-    return PEAK_SHIFT * float(freq_max) / PEAK_SHIFT_BAND_HZ
+    try:
+        if freq_max is None or freq_max >= PEAK_SHIFT_BAND_HZ:
+            return PEAK_SHIFT
+    except ConcretizationTypeError:
+        return jnp.where(freq_max >= PEAK_SHIFT_BAND_HZ, PEAK_SHIFT,
+                         PEAK_SHIFT * _in_dtype(freq_max, dtype) / PEAK_SHIFT_BAND_HZ)
+    return PEAK_SHIFT * _in_dtype(freq_max, dtype) / PEAK_SHIFT_BAND_HZ
+
+
+def _in_dtype(value, dtype):
+    """A traced number in ``dtype``; a concrete one as a Python float, which leaves the result's dtype alone."""
+    return jnp.asarray(value, dtype=dtype) if is_tracer(value) else float(value)
+
+
+def _declared_stretch(grid):
+    """The grid's largest stretch; ``None`` and 0 stand for 1, also where a transform hides the value."""
+    declared = getattr(grid, "kappa_max", None)
+    try:
+        return declared or 1.0
+    except ConcretizationTypeError:
+        return jnp.where(declared == 0, 1.0, declared)
 
 
 def _cpml_profile(
@@ -140,8 +161,8 @@ def _cpml_profile(
 ) -> CPMLParams:
     """Compute graded CPML profile using polynomial grading.
 
-    Traced dt or dx (mesh as a design variable) stays in-trace and computes in
-    the coefficient dtype. A concrete grid computes in float64 numpy and casts
+    Traced dt or dx (mesh as a design variable), stretch or peak shift stays in-trace and is converted to
+    the coefficient dtype before the first operation. A concrete grid computes in float64 numpy and casts
     to the coefficient dtype at the CPMLParams boundary, so CPMLParams stays a
     constant pytree under JIT.
 
@@ -179,9 +200,12 @@ def _cpml_profile(
     Index 0 is the outer boundary of a low face, where sigma is largest, and a high face uses the profile reversed.
     """
 
-    traced = is_tracer(dt) or is_tracer(dx) or is_tracer(sigma_max)
+    traced = any(map(is_tracer, (dt, dx, sigma_max, kappa_max, alpha_max)))
     xp = jnp if traced else np
     work_dtype = dtype if traced else np.float64
+    if traced:
+        dt, dx, kappa_max, alpha_max = (_in_dtype(value, dtype) for value in (dt, dx, kappa_max, alpha_max))
+        sigma_max = None if sigma_max is None else _in_dtype(sigma_max, dtype)
 
     eta = float(np.sqrt(MU_0 / EPS_0))
     d = n_layers * dx
@@ -200,16 +224,50 @@ def _cpml_profile(
     alpha = alpha_max * (1.0 - rho)
 
     denom = sigma * kappa + kappa**2 * alpha
-    b = xp.exp(-(sigma / kappa + alpha) * dt / EPS_0)
-    c = xp.where(denom > 1e-30, sigma * (b - 1.0) / denom, 0.0)
+    exponent = -(sigma / kappa + alpha) * dt / EPS_0
+    b = xp.exp(exponent)
+    decay = xp.where(exponent > -1.0, xp.expm1(exponent), b - 1.0) if traced else b - 1.0
+    c = xp.where(denom > 1e-30, sigma * decay / denom, 0.0)
 
-    return CPMLParams(
-        sigma=jnp.asarray(sigma, dtype=dtype),
-        kappa=jnp.asarray(kappa, dtype=dtype),
-        alpha=jnp.asarray(alpha, dtype=dtype),
-        b=jnp.asarray(b, dtype=dtype),
-        c=jnp.asarray(c, dtype=dtype),
-    )
+    profile = sigma, kappa, alpha, b, c
+    if not traced:
+        profile = tuple(np.asarray(values, dtype=dtype) for values in profile)
+    return eager_setup(lambda xp, *profile: CPMLParams(*(xp.asarray(values, dtype=dtype) for values in profile)), *profile)
+
+
+def _stretches(*profiles):
+    """Whether the kappa term is formed: not where :func:`without_unit_kappa` found it to be zero."""
+    return any(p.kappa is not None for p in profiles)
+
+
+_PROFILE_NAMES = tuple(f"{axis}_{side}" for axis in "xyz" for side in ("lo", "hi"))
+
+
+def _unit_profile(kappa):
+    return kappa.dtype == jnp.float32 and holds_everywhere(kappa, 1.0)
+
+
+def unit_kappa(params):
+    """Require concrete unit stretch on all six electric and all available magnetic profiles."""
+    if not isinstance(params, CPMLAxisParams):
+        return False
+    return all(k is not None and _unit_profile(k)
+               for profiles in (params, params.magnetic) if profiles is not None
+               for k in (getattr(profiles, name).kappa for name in _PROFILE_NAMES))
+
+
+def omit_kappa(params):
+    """Drop the zero correction on a set of faces already checked for unit stretch."""
+    return params._replace(**{name: getattr(params, name)._replace(kappa=None) for name in _PROFILE_NAMES})
+
+
+def without_unit_kappa(params):
+    """Omit zero kappa corrections on plain calls. Transformed calls decide together with the loop operands."""
+    if not isinstance(params, CPMLAxisParams) or not is_plain_call():
+        return params
+    if all(k is None or _unit_profile(k) for k in (getattr(params, name).kappa for name in _PROFILE_NAMES)):
+        params = omit_kappa(params)
+    return params._replace(magnetic=without_unit_kappa(params.magnetic))
 
 
 def _get_axis_cell_sizes(grid):
@@ -289,13 +347,7 @@ def _flip_profile(p: CPMLParams) -> CPMLParams:
     can access hi-face coefficients via direct field read instead of
     calling ``jnp.flip`` at every step.
     """
-    return CPMLParams(
-        sigma=jnp.flip(p.sigma),
-        kappa=jnp.flip(p.kappa),
-        alpha=jnp.flip(p.alpha),
-        b=jnp.flip(p.b),
-        c=jnp.flip(p.c),
-    )
+    return eager_setup(lambda xp, profile: CPMLParams(*map(xp.flip, profile)), p)
 
 
 def _cpml_noop_profile(n_layers: int, *, dtype) -> CPMLParams:
@@ -305,13 +357,13 @@ def _cpml_noop_profile(n_layers: int, *, dtype) -> CPMLParams:
     With b=1, c=0, kappa=1, the CPML update becomes a no-op and
     the natural PEC boundary condition takes effect.
     """
-    return CPMLParams(
-        sigma=jnp.zeros(n_layers, dtype=dtype),
-        kappa=jnp.ones(n_layers, dtype=dtype),
-        alpha=jnp.zeros(n_layers, dtype=dtype),
-        b=jnp.ones(n_layers, dtype=dtype),
-        c=jnp.zeros(n_layers, dtype=dtype),
-    )
+    return eager_setup(lambda xp: CPMLParams(
+        sigma=xp.zeros(n_layers, dtype=dtype),
+        kappa=xp.ones(n_layers, dtype=dtype),
+        alpha=xp.zeros(n_layers, dtype=dtype),
+        b=xp.ones(n_layers, dtype=dtype),
+        c=xp.zeros(n_layers, dtype=dtype),
+    ))
 
 
 def _grid_extents(grid) -> tuple[int, int, int]:
@@ -493,17 +545,17 @@ def init_cpml(grid, *, kappa_max: float | None = None,
         the PMC side and dissipate energy that should reflect.
     """
     if kappa_max is None:
-        kappa_max = getattr(grid, "kappa_max", None) or 1.0
+        kappa_max = _declared_stretch(grid)
     if pec_faces is None:
         pec_faces = getattr(grid, "pec_faces", None) or set()
     if pmc_faces is None:
         pmc_faces = getattr(grid, "pmc_faces", None) or set()
     noop_faces = set(pec_faces) | set(pmc_faces)
     n = grid.cpml_layers
-    alpha_max = band_peak_shift(getattr(grid, "freq_max", None))
     dx_x_lo, dx_x_hi, dx_y_lo, dx_y_hi, dz_lo, dz_hi = _get_axis_cell_sizes(grid)
 
     dtype = jnp.promote_types(jnp.finfo(field_dtype).dtype, jnp.float32)
+    alpha_max = band_peak_shift(getattr(grid, "freq_max", None), dtype)
     noop = _cpml_noop_profile(n, dtype=dtype)
     from rfx.boundaries.depths import grid_face_depths
 
@@ -575,7 +627,7 @@ def init_cpml(grid, *, kappa_max: float | None = None,
     for name in CPMLState._fields:
         axis = "xyz".index(name.split("_")[-1][0])
         shape = tuple(depths[i] if i == axis else extents[i] for i in range(3))
-        buffers[name] = (jnp.zeros(shape, dtype=psi_dtype) if state_allocator is None
+        buffers[name] = (setup_zeros(shape, psi_dtype) if state_allocator is None
                          else state_allocator(name, shape, psi_dtype))
     state = CPMLState(**buffers)
 
@@ -832,22 +884,24 @@ def apply_cpml_e(
 
     b_x_lo = _clip_lo(px_lo.b, face_depths["x_lo"], n)[:, None, None]
     c_x_lo = _clip_lo(px_lo.c, face_depths["x_lo"], n)[:, None, None]
-    k_x_lo = _clip_lo(px_lo.kappa, face_depths["x_lo"], n)[:, None, None]
     b_x_hi = _clip_hi(px_hi.b, face_depths["x_hi"], n)[:, None, None]
     c_x_hi = _clip_hi(px_hi.c, face_depths["x_hi"], n)[:, None, None]
-    k_x_hi = _clip_hi(px_hi.kappa, face_depths["x_hi"], n)[:, None, None]
     b_y_lo = _clip_lo(py_lo.b, face_depths["y_lo"], n)[None, :, None]
     c_y_lo = _clip_lo(py_lo.c, face_depths["y_lo"], n)[None, :, None]
-    k_y_lo = _clip_lo(py_lo.kappa, face_depths["y_lo"], n)[None, :, None]
     b_y_hi = _clip_hi(py_hi.b, face_depths["y_hi"], n)[None, :, None]
     c_y_hi = _clip_hi(py_hi.c, face_depths["y_hi"], n)[None, :, None]
-    k_y_hi = _clip_hi(py_hi.kappa, face_depths["y_hi"], n)[None, :, None]
     b_zl = _clip_lo(pz_lo.b, face_depths["z_lo"], n)[None, None, :]
     c_zl = _clip_lo(pz_lo.c, face_depths["z_lo"], n)[None, None, :]
-    k_zl = _clip_lo(pz_lo.kappa, face_depths["z_lo"], n)[None, None, :]
     b_zh = _clip_hi(pz_hi.b, face_depths["z_hi"], n)[None, None, :]
     c_zh = _clip_hi(pz_hi.c, face_depths["z_hi"], n)[None, None, :]
-    k_zh = _clip_hi(pz_hi.kappa, face_depths["z_hi"], n)[None, None, :]
+    stretched = _stretches(px_lo, px_hi, py_lo, py_hi, pz_lo, pz_hi)
+    if stretched:
+        k_x_lo = _clip_lo(px_lo.kappa, face_depths["x_lo"], n)[:, None, None]
+        k_x_hi = _clip_hi(px_hi.kappa, face_depths["x_hi"], n)[:, None, None]
+        k_y_lo = _clip_lo(py_lo.kappa, face_depths["y_lo"], n)[None, :, None]
+        k_y_hi = _clip_hi(py_hi.kappa, face_depths["y_hi"], n)[None, :, None]
+        k_zl = _clip_lo(pz_lo.kappa, face_depths["z_lo"], n)[None, None, :]
+        k_zh = _clip_hi(pz_hi.kappa, face_depths["z_hi"], n)[None, None, :]
 
     _fdtype = state.ex.dtype
     _work = jnp.promote_types(_fdtype, jnp.float32)
@@ -873,7 +927,8 @@ def apply_cpml_e(
         new_psi_ey_xlo = b_x_lo * cpml_state.psi_ey_xlo[psi_windows["x_lo"]] + c_x_lo * curl_hz_dx_xlo
         new_psi_ey_xlo = owned_psi(new_psi_ey_xlo, cpml_state.psi_ey_xlo[psi_windows["x_lo"]], owned.get("x_lo"))
         terms_ey.append((windows["x_lo"], -ce_ey_xlo * new_psi_ey_xlo, owned.get("x_lo")))
-        terms_ey.append((windows["x_lo"], -ce_ey_xlo * (1.0 / k_x_lo - 1.0) * curl_hz_dx_xlo, owned.get("x_lo")))
+        if stretched:
+            terms_ey.append((windows["x_lo"], -ce_ey_xlo * (1.0 / k_x_lo - 1.0) * curl_hz_dx_xlo, owned.get("x_lo")))
     else:
         new_psi_ey_xlo = cpml_state.psi_ey_xlo
 
@@ -885,7 +940,8 @@ def apply_cpml_e(
         new_psi_ey_xhi = b_x_hi * cpml_state.psi_ey_xhi[psi_windows["x_hi"]] + c_x_hi * curl_hz_dx_xhi
         new_psi_ey_xhi = owned_psi(new_psi_ey_xhi, cpml_state.psi_ey_xhi[psi_windows["x_hi"]], owned.get("x_hi"))
         terms_ey.append((windows["x_hi"], -ce_ey_xhi * new_psi_ey_xhi, owned.get("x_hi")))
-        terms_ey.append((windows["x_hi"], -ce_ey_xhi * (1.0 / k_x_hi - 1.0) * curl_hz_dx_xhi, owned.get("x_hi")))
+        if stretched:
+            terms_ey.append((windows["x_hi"], -ce_ey_xhi * (1.0 / k_x_hi - 1.0) * curl_hz_dx_xhi, owned.get("x_hi")))
     else:
         new_psi_ey_xhi = cpml_state.psi_ey_xhi
 
@@ -897,7 +953,8 @@ def apply_cpml_e(
         new_psi_ez_xlo = b_x_lo * cpml_state.psi_ez_xlo[psi_windows["x_lo"]] + c_x_lo * curl_hy_dx_xlo
         new_psi_ez_xlo = owned_psi(new_psi_ez_xlo, cpml_state.psi_ez_xlo[psi_windows["x_lo"]], owned.get("x_lo"))
         terms_ez.append((windows["x_lo"], ce_ez_xlo * new_psi_ez_xlo, owned.get("x_lo")))
-        terms_ez.append((windows["x_lo"], ce_ez_xlo * (1.0 / k_x_lo - 1.0) * curl_hy_dx_xlo, owned.get("x_lo")))
+        if stretched:
+            terms_ez.append((windows["x_lo"], ce_ez_xlo * (1.0 / k_x_lo - 1.0) * curl_hy_dx_xlo, owned.get("x_lo")))
     else:
         new_psi_ez_xlo = cpml_state.psi_ez_xlo
 
@@ -909,7 +966,8 @@ def apply_cpml_e(
         new_psi_ez_xhi = b_x_hi * cpml_state.psi_ez_xhi[psi_windows["x_hi"]] + c_x_hi * curl_hy_dx_xhi
         new_psi_ez_xhi = owned_psi(new_psi_ez_xhi, cpml_state.psi_ez_xhi[psi_windows["x_hi"]], owned.get("x_hi"))
         terms_ez.append((windows["x_hi"], ce_ez_xhi * new_psi_ez_xhi, owned.get("x_hi")))
-        terms_ez.append((windows["x_hi"], ce_ez_xhi * (1.0 / k_x_hi - 1.0) * curl_hy_dx_xhi, owned.get("x_hi")))
+        if stretched:
+            terms_ez.append((windows["x_hi"], ce_ez_xhi * (1.0 / k_x_hi - 1.0) * curl_hy_dx_xhi, owned.get("x_hi")))
     else:
         new_psi_ez_xhi = cpml_state.psi_ez_xhi
 
@@ -922,8 +980,9 @@ def apply_cpml_e(
 
         new_psi_ex_ylo = b_y_lo * cpml_state.psi_ex_ylo[psi_windows["y_lo"]] + c_y_lo * curl_hz_dy_ylo
         terms_ex.append((windows["y_lo"], ce_ex_ylo * new_psi_ex_ylo, owned.get("y_lo")))
-        kappa_corr_ylo = (1.0 / k_y_lo - 1.0) * curl_hz_dy_ylo
-        terms_ex.append((windows["y_lo"], ce_ex_ylo * kappa_corr_ylo, owned.get("y_lo")))
+        if stretched:
+            kappa_corr_ylo = (1.0 / k_y_lo - 1.0) * curl_hz_dy_ylo
+            terms_ex.append((windows["y_lo"], ce_ex_ylo * kappa_corr_ylo, owned.get("y_lo")))
     else:
         new_psi_ex_ylo = cpml_state.psi_ex_ylo
 
@@ -935,8 +994,9 @@ def apply_cpml_e(
 
         new_psi_ex_yhi = b_y_hi * cpml_state.psi_ex_yhi[psi_windows["y_hi"]] + c_y_hi * curl_hz_dy_yhi
         terms_ex.append((windows["y_hi"], ce_ex_yhi * new_psi_ex_yhi, owned.get("y_hi")))
-        kappa_corr_yhi = (1.0 / k_y_hi - 1.0) * curl_hz_dy_yhi
-        terms_ex.append((windows["y_hi"], ce_ex_yhi * kappa_corr_yhi, owned.get("y_hi")))
+        if stretched:
+            kappa_corr_yhi = (1.0 / k_y_hi - 1.0) * curl_hz_dy_yhi
+            terms_ex.append((windows["y_hi"], ce_ex_yhi * kappa_corr_yhi, owned.get("y_hi")))
     else:
         new_psi_ex_yhi = cpml_state.psi_ex_yhi
 
@@ -948,8 +1008,9 @@ def apply_cpml_e(
 
         new_psi_ez_ylo = b_y_lo * cpml_state.psi_ez_ylo[psi_windows["y_lo"]] + c_y_lo * curl_hx_dy_ylo
         terms_ez.append((windows["y_lo"], -ce_ez_ylo * new_psi_ez_ylo, owned.get("y_lo")))
-        kappa_corr_ez_ylo = (1.0 / k_y_lo - 1.0) * curl_hx_dy_ylo
-        terms_ez.append((windows["y_lo"], -ce_ez_ylo * kappa_corr_ez_ylo, owned.get("y_lo")))
+        if stretched:
+            kappa_corr_ez_ylo = (1.0 / k_y_lo - 1.0) * curl_hx_dy_ylo
+            terms_ez.append((windows["y_lo"], -ce_ez_ylo * kappa_corr_ez_ylo, owned.get("y_lo")))
     else:
         new_psi_ez_ylo = cpml_state.psi_ez_ylo
 
@@ -961,8 +1022,9 @@ def apply_cpml_e(
 
         new_psi_ez_yhi = b_y_hi * cpml_state.psi_ez_yhi[psi_windows["y_hi"]] + c_y_hi * curl_hx_dy_yhi
         terms_ez.append((windows["y_hi"], -ce_ez_yhi * new_psi_ez_yhi, owned.get("y_hi")))
-        kappa_corr_ez_yhi = (1.0 / k_y_hi - 1.0) * curl_hx_dy_yhi
-        terms_ez.append((windows["y_hi"], -ce_ez_yhi * kappa_corr_ez_yhi, owned.get("y_hi")))
+        if stretched:
+            kappa_corr_ez_yhi = (1.0 / k_y_hi - 1.0) * curl_hx_dy_yhi
+            terms_ez.append((windows["y_hi"], -ce_ez_yhi * kappa_corr_ez_yhi, owned.get("y_hi")))
     else:
         new_psi_ez_yhi = cpml_state.psi_ez_yhi
 
@@ -975,8 +1037,9 @@ def apply_cpml_e(
 
         new_psi_ex_zlo = b_zl * cpml_state.psi_ex_zlo[psi_windows["z_lo"]] + c_zl * curl_hy_dz_zlo
         terms_ex.append((windows["z_lo"], -ce_ex_zlo * new_psi_ex_zlo, owned.get("z_lo")))
-        kappa_corr_ex_zlo = (1.0 / k_zl - 1.0) * curl_hy_dz_zlo
-        terms_ex.append((windows["z_lo"], -ce_ex_zlo * kappa_corr_ex_zlo, owned.get("z_lo")))
+        if stretched:
+            kappa_corr_ex_zlo = (1.0 / k_zl - 1.0) * curl_hy_dz_zlo
+            terms_ex.append((windows["z_lo"], -ce_ex_zlo * kappa_corr_ex_zlo, owned.get("z_lo")))
     else:
         new_psi_ex_zlo = cpml_state.psi_ex_zlo
 
@@ -988,8 +1051,9 @@ def apply_cpml_e(
 
         new_psi_ex_zhi = b_zh * cpml_state.psi_ex_zhi[psi_windows["z_hi"]] + c_zh * curl_hy_dz_zhi
         terms_ex.append((windows["z_hi"], -ce_ex_zhi * new_psi_ex_zhi, owned.get("z_hi")))
-        kappa_corr_ex_zhi = (1.0 / k_zh - 1.0) * curl_hy_dz_zhi
-        terms_ex.append((windows["z_hi"], -ce_ex_zhi * kappa_corr_ex_zhi, owned.get("z_hi")))
+        if stretched:
+            kappa_corr_ex_zhi = (1.0 / k_zh - 1.0) * curl_hy_dz_zhi
+            terms_ex.append((windows["z_hi"], -ce_ex_zhi * kappa_corr_ex_zhi, owned.get("z_hi")))
     else:
         new_psi_ex_zhi = cpml_state.psi_ex_zhi
 
@@ -1001,8 +1065,9 @@ def apply_cpml_e(
 
         new_psi_ey_zlo = b_zl * cpml_state.psi_ey_zlo[psi_windows["z_lo"]] + c_zl * curl_hx_dz_zlo
         terms_ey.append((windows["z_lo"], ce_ey_zlo * new_psi_ey_zlo, owned.get("z_lo")))
-        kappa_corr_ey_zlo = (1.0 / k_zl - 1.0) * curl_hx_dz_zlo
-        terms_ey.append((windows["z_lo"], ce_ey_zlo * kappa_corr_ey_zlo, owned.get("z_lo")))
+        if stretched:
+            kappa_corr_ey_zlo = (1.0 / k_zl - 1.0) * curl_hx_dz_zlo
+            terms_ey.append((windows["z_lo"], ce_ey_zlo * kappa_corr_ey_zlo, owned.get("z_lo")))
     else:
         new_psi_ey_zlo = cpml_state.psi_ey_zlo
 
@@ -1014,8 +1079,9 @@ def apply_cpml_e(
 
         new_psi_ey_zhi = b_zh * cpml_state.psi_ey_zhi[psi_windows["z_hi"]] + c_zh * curl_hx_dz_zhi
         terms_ey.append((windows["z_hi"], ce_ey_zhi * new_psi_ey_zhi, owned.get("z_hi")))
-        kappa_corr_ey_zhi = (1.0 / k_zh - 1.0) * curl_hx_dz_zhi
-        terms_ey.append((windows["z_hi"], ce_ey_zhi * kappa_corr_ey_zhi, owned.get("z_hi")))
+        if stretched:
+            kappa_corr_ey_zhi = (1.0 / k_zh - 1.0) * curl_hx_dz_zhi
+            terms_ey.append((windows["z_hi"], ce_ey_zhi * kappa_corr_ey_zhi, owned.get("z_hi")))
     else:
         new_psi_ey_zhi = cpml_state.psi_ey_zhi
 
@@ -1124,22 +1190,24 @@ def apply_cpml_h(
 
     b_x_lo = _clip_lo(px_lo.b, face_depths["x_lo"], n)[:, None, None]
     c_x_lo = _clip_lo(px_lo.c, face_depths["x_lo"], n)[:, None, None]
-    k_x_lo = _clip_lo(px_lo.kappa, face_depths["x_lo"], n)[:, None, None]
     b_x_hi = _clip_hi(px_hi.b, face_depths["x_hi"], n)[:, None, None]
     c_x_hi = _clip_hi(px_hi.c, face_depths["x_hi"], n)[:, None, None]
-    k_x_hi = _clip_hi(px_hi.kappa, face_depths["x_hi"], n)[:, None, None]
     b_y_lo = _clip_lo(py_lo.b, face_depths["y_lo"], n)[None, :, None]
     c_y_lo = _clip_lo(py_lo.c, face_depths["y_lo"], n)[None, :, None]
-    k_y_lo = _clip_lo(py_lo.kappa, face_depths["y_lo"], n)[None, :, None]
     b_y_hi = _clip_hi(py_hi.b, face_depths["y_hi"], n)[None, :, None]
     c_y_hi = _clip_hi(py_hi.c, face_depths["y_hi"], n)[None, :, None]
-    k_y_hi = _clip_hi(py_hi.kappa, face_depths["y_hi"], n)[None, :, None]
     b_zl = _clip_lo(pz_lo.b, face_depths["z_lo"], n)[None, None, :]
     c_zl = _clip_lo(pz_lo.c, face_depths["z_lo"], n)[None, None, :]
-    k_zl = _clip_lo(pz_lo.kappa, face_depths["z_lo"], n)[None, None, :]
     b_zh = _clip_hi(pz_hi.b, face_depths["z_hi"], n)[None, None, :]
     c_zh = _clip_hi(pz_hi.c, face_depths["z_hi"], n)[None, None, :]
-    k_zh = _clip_hi(pz_hi.kappa, face_depths["z_hi"], n)[None, None, :]
+    stretched = _stretches(px_lo, px_hi, py_lo, py_hi, pz_lo, pz_hi)
+    if stretched:
+        k_x_lo = _clip_lo(px_lo.kappa, face_depths["x_lo"], n)[:, None, None]
+        k_x_hi = _clip_hi(px_hi.kappa, face_depths["x_hi"], n)[:, None, None]
+        k_y_lo = _clip_lo(py_lo.kappa, face_depths["y_lo"], n)[None, :, None]
+        k_y_hi = _clip_hi(py_hi.kappa, face_depths["y_hi"], n)[None, :, None]
+        k_zl = _clip_lo(pz_lo.kappa, face_depths["z_lo"], n)[None, None, :]
+        k_zh = _clip_hi(pz_hi.kappa, face_depths["z_hi"], n)[None, None, :]
 
     _fdtype = state.hx.dtype
     _work = jnp.promote_types(_fdtype, jnp.float32)
@@ -1165,7 +1233,8 @@ def apply_cpml_h(
         new_psi_hy_xlo = b_x_lo * cpml_state.psi_hy_xlo[psi_windows["x_lo"]] + c_x_lo * curl_ez_dx_xlo
         new_psi_hy_xlo = owned_psi(new_psi_hy_xlo, cpml_state.psi_hy_xlo[psi_windows["x_lo"]], owned.get("x_lo"))
         terms_hy.append((windows["x_lo"], _h_face(1, 0, True) * new_psi_hy_xlo, owned.get("x_lo")))
-        terms_hy.append((windows["x_lo"], _h_face(1, 0, True) * (1.0 / k_x_lo - 1.0) * curl_ez_dx_xlo, owned.get("x_lo")))
+        if stretched:
+            terms_hy.append((windows["x_lo"], _h_face(1, 0, True) * (1.0 / k_x_lo - 1.0) * curl_ez_dx_xlo, owned.get("x_lo")))
     else:
         new_psi_hy_xlo = cpml_state.psi_hy_xlo
 
@@ -1177,7 +1246,8 @@ def apply_cpml_h(
         new_psi_hy_xhi = b_x_hi * cpml_state.psi_hy_xhi[psi_windows["x_hi"]] + c_x_hi * curl_ez_dx_xhi
         new_psi_hy_xhi = owned_psi(new_psi_hy_xhi, cpml_state.psi_hy_xhi[psi_windows["x_hi"]], owned.get("x_hi"))
         terms_hy.append((windows["x_hi"], _h_face(1, 0, False) * new_psi_hy_xhi, owned.get("x_hi")))
-        terms_hy.append((windows["x_hi"], _h_face(1, 0, False) * (1.0 / k_x_hi - 1.0) * curl_ez_dx_xhi, owned.get("x_hi")))
+        if stretched:
+            terms_hy.append((windows["x_hi"], _h_face(1, 0, False) * (1.0 / k_x_hi - 1.0) * curl_ez_dx_xhi, owned.get("x_hi")))
     else:
         new_psi_hy_xhi = cpml_state.psi_hy_xhi
 
@@ -1189,7 +1259,8 @@ def apply_cpml_h(
         new_psi_hz_xlo = b_x_lo * cpml_state.psi_hz_xlo[psi_windows["x_lo"]] + c_x_lo * curl_ey_dx_xlo
         new_psi_hz_xlo = owned_psi(new_psi_hz_xlo, cpml_state.psi_hz_xlo[psi_windows["x_lo"]], owned.get("x_lo"))
         terms_hz.append((windows["x_lo"], -_h_face(2, 0, True) * new_psi_hz_xlo, owned.get("x_lo")))
-        terms_hz.append((windows["x_lo"], -_h_face(2, 0, True) * (1.0 / k_x_lo - 1.0) * curl_ey_dx_xlo, owned.get("x_lo")))
+        if stretched:
+            terms_hz.append((windows["x_lo"], -_h_face(2, 0, True) * (1.0 / k_x_lo - 1.0) * curl_ey_dx_xlo, owned.get("x_lo")))
     else:
         new_psi_hz_xlo = cpml_state.psi_hz_xlo
 
@@ -1201,7 +1272,8 @@ def apply_cpml_h(
         new_psi_hz_xhi = b_x_hi * cpml_state.psi_hz_xhi[psi_windows["x_hi"]] + c_x_hi * curl_ey_dx_xhi
         new_psi_hz_xhi = owned_psi(new_psi_hz_xhi, cpml_state.psi_hz_xhi[psi_windows["x_hi"]], owned.get("x_hi"))
         terms_hz.append((windows["x_hi"], -_h_face(2, 0, False) * new_psi_hz_xhi, owned.get("x_hi")))
-        terms_hz.append((windows["x_hi"], -_h_face(2, 0, False) * (1.0 / k_x_hi - 1.0) * curl_ey_dx_xhi, owned.get("x_hi")))
+        if stretched:
+            terms_hz.append((windows["x_hi"], -_h_face(2, 0, False) * (1.0 / k_x_hi - 1.0) * curl_ey_dx_xhi, owned.get("x_hi")))
     else:
         new_psi_hz_xhi = cpml_state.psi_hz_xhi
 
@@ -1214,8 +1286,9 @@ def apply_cpml_h(
 
         new_psi_hx_ylo = b_y_lo * cpml_state.psi_hx_ylo[psi_windows["y_lo"]] + c_y_lo * curl_ez_dy_ylo
         terms_hx.append((windows["y_lo"], -_h_face(0, 1, True) * new_psi_hx_ylo, owned.get("y_lo")))
-        kappa_corr_hx_ylo = (1.0 / k_y_lo - 1.0) * curl_ez_dy_ylo
-        terms_hx.append((windows["y_lo"], -_h_face(0, 1, True) * kappa_corr_hx_ylo, owned.get("y_lo")))
+        if stretched:
+            kappa_corr_hx_ylo = (1.0 / k_y_lo - 1.0) * curl_ez_dy_ylo
+            terms_hx.append((windows["y_lo"], -_h_face(0, 1, True) * kappa_corr_hx_ylo, owned.get("y_lo")))
     else:
         new_psi_hx_ylo = cpml_state.psi_hx_ylo
 
@@ -1227,8 +1300,9 @@ def apply_cpml_h(
 
         new_psi_hx_yhi = b_y_hi * cpml_state.psi_hx_yhi[psi_windows["y_hi"]] + c_y_hi * curl_ez_dy_yhi
         terms_hx.append((windows["y_hi"], -_h_face(0, 1, False) * new_psi_hx_yhi, owned.get("y_hi")))
-        kappa_corr_hx_yhi = (1.0 / k_y_hi - 1.0) * curl_ez_dy_yhi
-        terms_hx.append((windows["y_hi"], -_h_face(0, 1, False) * kappa_corr_hx_yhi, owned.get("y_hi")))
+        if stretched:
+            kappa_corr_hx_yhi = (1.0 / k_y_hi - 1.0) * curl_ez_dy_yhi
+            terms_hx.append((windows["y_hi"], -_h_face(0, 1, False) * kappa_corr_hx_yhi, owned.get("y_hi")))
     else:
         new_psi_hx_yhi = cpml_state.psi_hx_yhi
 
@@ -1240,8 +1314,9 @@ def apply_cpml_h(
 
         new_psi_hz_ylo = b_y_lo * cpml_state.psi_hz_ylo[psi_windows["y_lo"]] + c_y_lo * curl_ex_dy_ylo
         terms_hz.append((windows["y_lo"], _h_face(2, 1, True) * new_psi_hz_ylo, owned.get("y_lo")))
-        kappa_corr_hz_ylo = (1.0 / k_y_lo - 1.0) * curl_ex_dy_ylo
-        terms_hz.append((windows["y_lo"], _h_face(2, 1, True) * kappa_corr_hz_ylo, owned.get("y_lo")))
+        if stretched:
+            kappa_corr_hz_ylo = (1.0 / k_y_lo - 1.0) * curl_ex_dy_ylo
+            terms_hz.append((windows["y_lo"], _h_face(2, 1, True) * kappa_corr_hz_ylo, owned.get("y_lo")))
     else:
         new_psi_hz_ylo = cpml_state.psi_hz_ylo
 
@@ -1253,8 +1328,9 @@ def apply_cpml_h(
 
         new_psi_hz_yhi = b_y_hi * cpml_state.psi_hz_yhi[psi_windows["y_hi"]] + c_y_hi * curl_ex_dy_yhi
         terms_hz.append((windows["y_hi"], _h_face(2, 1, False) * new_psi_hz_yhi, owned.get("y_hi")))
-        kappa_corr_hz_yhi = (1.0 / k_y_hi - 1.0) * curl_ex_dy_yhi
-        terms_hz.append((windows["y_hi"], _h_face(2, 1, False) * kappa_corr_hz_yhi, owned.get("y_hi")))
+        if stretched:
+            kappa_corr_hz_yhi = (1.0 / k_y_hi - 1.0) * curl_ex_dy_yhi
+            terms_hz.append((windows["y_hi"], _h_face(2, 1, False) * kappa_corr_hz_yhi, owned.get("y_hi")))
     else:
         new_psi_hz_yhi = cpml_state.psi_hz_yhi
 
@@ -1267,8 +1343,9 @@ def apply_cpml_h(
 
         new_psi_hx_zlo = b_zl * cpml_state.psi_hx_zlo[psi_windows["z_lo"]] + c_zl * curl_ey_dz_zlo
         terms_hx.append((windows["z_lo"], _h_face(0, 2, True) * new_psi_hx_zlo, owned.get("z_lo")))
-        kappa_corr_hx_zlo = (1.0 / k_zl - 1.0) * curl_ey_dz_zlo
-        terms_hx.append((windows["z_lo"], _h_face(0, 2, True) * kappa_corr_hx_zlo, owned.get("z_lo")))
+        if stretched:
+            kappa_corr_hx_zlo = (1.0 / k_zl - 1.0) * curl_ey_dz_zlo
+            terms_hx.append((windows["z_lo"], _h_face(0, 2, True) * kappa_corr_hx_zlo, owned.get("z_lo")))
     else:
         new_psi_hx_zlo = cpml_state.psi_hx_zlo
 
@@ -1280,8 +1357,9 @@ def apply_cpml_h(
 
         new_psi_hx_zhi = b_zh * cpml_state.psi_hx_zhi[psi_windows["z_hi"]] + c_zh * curl_ey_dz_zhi
         terms_hx.append((windows["z_hi"], _h_face(0, 2, False) * new_psi_hx_zhi, owned.get("z_hi")))
-        kappa_corr_hx_zhi = (1.0 / k_zh - 1.0) * curl_ey_dz_zhi
-        terms_hx.append((windows["z_hi"], _h_face(0, 2, False) * kappa_corr_hx_zhi, owned.get("z_hi")))
+        if stretched:
+            kappa_corr_hx_zhi = (1.0 / k_zh - 1.0) * curl_ey_dz_zhi
+            terms_hx.append((windows["z_hi"], _h_face(0, 2, False) * kappa_corr_hx_zhi, owned.get("z_hi")))
     else:
         new_psi_hx_zhi = cpml_state.psi_hx_zhi
 
@@ -1293,8 +1371,9 @@ def apply_cpml_h(
 
         new_psi_hy_zlo = b_zl * cpml_state.psi_hy_zlo[psi_windows["z_lo"]] + c_zl * curl_ex_dz_zlo
         terms_hy.append((windows["z_lo"], -_h_face(1, 2, True) * new_psi_hy_zlo, owned.get("z_lo")))
-        kappa_corr_hy_zlo = (1.0 / k_zl - 1.0) * curl_ex_dz_zlo
-        terms_hy.append((windows["z_lo"], -_h_face(1, 2, True) * kappa_corr_hy_zlo, owned.get("z_lo")))
+        if stretched:
+            kappa_corr_hy_zlo = (1.0 / k_zl - 1.0) * curl_ex_dz_zlo
+            terms_hy.append((windows["z_lo"], -_h_face(1, 2, True) * kappa_corr_hy_zlo, owned.get("z_lo")))
     else:
         new_psi_hy_zlo = cpml_state.psi_hy_zlo
 
@@ -1306,8 +1385,9 @@ def apply_cpml_h(
 
         new_psi_hy_zhi = b_zh * cpml_state.psi_hy_zhi[psi_windows["z_hi"]] + c_zh * curl_ex_dz_zhi
         terms_hy.append((windows["z_hi"], -_h_face(1, 2, False) * new_psi_hy_zhi, owned.get("z_hi")))
-        kappa_corr_hy_zhi = (1.0 / k_zh - 1.0) * curl_ex_dz_zhi
-        terms_hy.append((windows["z_hi"], -_h_face(1, 2, False) * kappa_corr_hy_zhi, owned.get("z_hi")))
+        if stretched:
+            kappa_corr_hy_zhi = (1.0 / k_zh - 1.0) * curl_ex_dz_zhi
+            terms_hy.append((windows["z_hi"], -_h_face(1, 2, False) * kappa_corr_hy_zhi, owned.get("z_hi")))
     else:
         new_psi_hy_zhi = cpml_state.psi_hy_zhi
 

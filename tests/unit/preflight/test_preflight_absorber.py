@@ -1250,14 +1250,39 @@ def test_a_pec_face_has_no_pad_to_report():
     assert _absorber_issues(sim) == []
 
 
-@pytest.mark.parametrize("side,kind,offset,expected", [
-    ("lo", "box", 0.0, True), ("lo", "box", 0.25, False),
-    ("hi", "box", -0.75, True), ("hi", "box", -1.25, False),
-    ("lo", "sphere", 0.49, True), ("lo", "sphere", 0.51, False),
-    ("hi", "sphere", -0.49, True), ("hi", "sphere", -0.51, False),
-    ("lo", "sphere", -0.51, False), ("hi", "sphere", 0.51, False),
+@pytest.mark.parametrize("axis", "xyz")
+@pytest.mark.parametrize("graded", [False, True])
+@pytest.mark.parametrize("lo_mm,hi_mm,expected", [
+    (0, 3, True), (.3, 3, True), (.49, 3, True), (.5, 3, True), (.6, 3, False),
+    (17, 20, True), (17, 19.6, True), (17, 19.5, False), (17, 19.4, False), (17, 19.2, False),
 ])
-def test_flush_body_face_windows(side, kind, offset, expected):
+def test_flush_slab_matches_assembled_pad(axis, graded, lo_mm, hi_mm, expected):
+    profile = np.array([1.] * 9 + [.9, 1.1] + [1.] * 9) * 1e-3
+    kwargs = {f"d{axis}_profile": profile} if graded else {}
+    sim = Simulation(5e9, (.02,) * 3, dx=.001, boundary="cpml", cpml_layers=2,
+                     snap="declared", **kwargs)
+    sim.add_material("dielectric", eps_r=4.0)
+    a = "xyz".index(axis)
+    lo, hi = [0.] * 3, [.02] * 3
+    lo[a], hi[a] = lo_mm * 1e-3, hi_mm * 1e-3
+    sim.add(Box(tuple(lo), tuple(hi)), material="dielectric")
+    hits = sim.preflight().by_code("body_flush_on_absorber")
+    side = "lo" if hi_mm == 3 else "hi"
+    eps = np.asarray(sim._campaign_ctx().realized().materials.eps_r)
+    pad = np.take(eps, 0 if side == "lo" else -1, axis=a)
+    assert np.all(pad == (4.0 if expected else 1.0))
+    assert [hit.loc for hit in hits] == ([f"geometry[0] {axis}-{side}"] if expected else [])
+
+
+@pytest.mark.parametrize("side,kind,offset,expected", [
+    ("lo", "box", 0.0, True), ("lo", "box", 0.25, True),
+    ("hi", "box", -0.75, False), ("hi", "box", -1.25, False),
+    ("lo", "sphere", 0.49, False), ("lo", "sphere", 0.51, False),
+    ("hi", "sphere", -0.49, False), ("hi", "sphere", -0.51, False),
+    ("lo", "sphere", -0.51, True), ("hi", "sphere", 0.51, True),
+    ("lo", "sphere", 0.3, True), ("hi", "sphere", -0.3, True),
+])
+def test_flush_body_follows_occupied_cells(side, kind, offset, expected):
     dx = 1e-3
     length = 20 * dx
     face = 0 if side == "lo" else length
@@ -1275,4 +1300,184 @@ def test_flush_body_face_windows(side, kind, offset, expected):
         shape = Sphere((centre, 10 * dx, 10 * dx), radius)
     sim.add(shape, material="dielectric")
     hits = sim.preflight().by_code("body_flush_on_absorber")
+    eps = np.asarray(sim._campaign_ctx().realized().materials.eps_r)
+    assert bool(np.any(eps[0 if side == "lo" else -1] == 4.0)) is expected
     assert any(hit.loc == f"geometry[0] x-{side}" for hit in hits) is expected
+
+
+@pytest.mark.parametrize("eps_r", [1., 4.])
+def test_flush_slab_with_unrecorded_continuation_is_not_judged(eps_r):
+    import jax
+
+    reports = []
+
+    def inspect(chi3):
+        sim = Simulation(5e9, (.02,) * 3, dx=.001, boundary="cpml", cpml_layers=2)
+        sim.add_material("glass", eps_r=eps_r, chi3=chi3)
+        sim.add(Box((0., .005, .005), (.003, .015, .015)), material="glass")
+        reports.append(sim.preflight())
+        return chi3
+
+    jax.make_jaxpr(inspect)(1e-12)
+    report, = reports
+    assert not report.by_code("body_flush_on_absorber")
+    assert any("_validate_cfg_body_flush_on_absorber" in str(issue)
+               for issue in report.by_code("not_judged_traced"))
+
+
+def test_smoothed_sphere_keeps_its_surface_beside_the_absorber():
+    sim = Simulation(5e9, (.02,) * 3, dx=.001, boundary="cpml", cpml_layers=2, snap="declared")
+    sim.add_material("glass", eps_r=4.)
+    sim.add(Sphere((.0023, .010, .010), .002), material="glass")
+    sim.add(Box((.017, .005, .005), (.020, .015, .015)), material="glass")
+    for smoothing, expected in ((False, ["geometry[0] x-lo", "geometry[1] x-hi"]),
+                                (True, ["geometry[1] x-hi"])):
+        report = sim.preflight(subpixel_smoothing=smoothing)
+        assert not report.errors
+        assert sorted(hit.loc for hit in report.by_code("body_flush_on_absorber")) == expected
+
+
+@pytest.mark.parametrize("bodies, expected", [
+    ([Box((0., .005, .005), (.003, .015, .015)), Box((.0003, .005, .005), (.0013, .015, .015))], ["geometry[0] x-lo"]),
+    ([Box((0., .005, .005), (.003, .015, .015)), Box((0., .005, .005), (.002, .015, .015))], ["geometry[1] x-lo"]),
+    ([Box((0., .005, .005), (.003, .015, .015)), Box((0., .0054, .005), (.002, .0146, .015))],
+     ["geometry[1] x-lo"]),
+    ([Sphere((.002, .010, .010), .004)], []),
+], ids=["inner-layer", "painted-over", "sliver-left", "sphere-into-the-layers"])
+def test_smoothed_half_space_is_named_alike_by_every_entry(bodies, expected):
+    def build():
+        sim = Simulation(5e9, (.02,) * 3, dx=.001, boundary="cpml", cpml_layers=4, snap="declared")
+        sim.add_material("glass", eps_r=4.)
+        for body in bodies:
+            sim.add(body, material="glass")
+        sim.add_source((.010, .016, .010), "ez")
+        return sim
+
+    hits = build().preflight(subpixel_smoothing=True).by_code("body_flush_on_absorber")
+    assert [hit.loc for hit in hits] == expected
+    for entry in ("run", "forward"):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            getattr(build(), entry)(n_steps=2, subpixel_smoothing=True)
+        assert any("lie flush on the x-lo" in str(w.message) for w in caught) is bool(expected)
+
+
+def _slab_under_covers(covers, slab=((-.001, .005, .005), (.003, .015, .015)), walls="cpml"):
+    sim = Simulation(5e9, (.02,) * 3, dx=.001, boundary=walls, cpml_layers=4, snap="declared")
+    sim.add_material("glass", eps_r=4.)
+    sim.add_material("empty", eps_r=1.)
+    sim.add(Box(*slab), material="glass")
+    for cover in covers:
+        sim.add(cover, material="empty")
+    sim.add_source((.010, .016, .010), "ez")
+    return sim
+
+
+_WIDE = ((-.001, -.001, -.001), (.003, .021, .021))
+_SECTION = Box((-.001, 0., 0.), (.002, .02, .02))
+
+
+@pytest.mark.parametrize("smoothing", [False, True])
+@pytest.mark.parametrize("case, seen", [
+    (dict(covers=[]), True),
+    (dict(covers=[Box((-.001, .005, .005), (.002, .010, .015)), Box((-.001, .010, .005), (.002, .015, .015))]), False),
+    (dict(covers=[Box((-.001, .005, .005), (.002, .010, .015)), Box((-.001, .012, .005), (.002, .015, .015))]), True),
+    (dict(covers=[Cylinder((.0005, .010, .010), .008, .003, "x")]), False),
+    (dict(covers=[Cylinder((.0005, .010, .010), .006, .003, "x")]), True),
+    (dict(covers=[Box((-.001, float(np.float32(.005)), .005), (.002, float(np.float32(.015)), .015))]), False),
+    (dict(covers=[], slab=((-.003, .005, .005), (.003, .015, .015))), True),
+    (dict(covers=[], slab=((-.004, .005, .005), (.003, .015, .015))), False),
+    (dict(covers=[_SECTION], slab=_WIDE), False),
+    (dict(covers=[_SECTION], slab=_WIDE, walls=dict(x="cpml", y="pec", z="pec")), False),
+], ids=["no cover", "two boxes", "two boxes and a gap", "cylinder", "cylinder short of the corners",
+        "float32 corners", "drawn into the layers", "drawn through the layers", "beyond the absorber", "beyond the walls"])
+def test_a_body_hidden_in_the_absorber_is_not_a_half_space(case, seen, smoothing):
+    hits = _slab_under_covers(**case).preflight(subpixel_smoothing=smoothing).by_code("body_flush_on_absorber")
+    assert [hit.loc for hit in hits] == (["geometry[0] x-lo"] if seen else [])
+
+
+@pytest.mark.parametrize("smoothing", [False, True])
+@pytest.mark.parametrize("start", [-.003, .0003])
+@pytest.mark.parametrize("metal_first", [False, True])
+@pytest.mark.parametrize("top, seen", [(.020, False), (.012, True)], ids=["whole", "part"])
+def test_metal_hides_a_body_in_the_absorber(top, seen, metal_first, start, smoothing):
+    sim = Simulation(5e9, (.02,) * 3, dx=.001, boundary="cpml", cpml_layers=4, snap="declared")
+    sim.add_material("glass", eps_r=4.)
+    bodies = [(Box((start, .005, .005), (.003, .015, .015)), "glass"), (Box((0., 0., 0.), (.001, .02, top)), "pec")]
+    for body, material in bodies[::-1] if metal_first else bodies:
+        sim.add(body, material=material)
+    hits = sim.preflight(subpixel_smoothing=smoothing).by_code("body_flush_on_absorber")
+    continues = start < 0 or not smoothing
+    assert [hit.loc for hit in hits] == ([f"geometry[{int(metal_first)}] x-lo"] if seen and continues else [])
+
+
+@pytest.mark.parametrize("material, smoothing, named", [
+    (dict(eps_r=1., mu_r=3.), True, True), (dict(eps_r=4., sigma=.02), True, False),
+    (dict(eps_r=1., sigma=.5), True, False), (dict(eps_r=1., sigma=.5), "full_tensor", False),
+    (dict(eps_r=1., sigma=.5), "kottke_pec", True), (dict(eps_r=1., sigma=50.), True, True)])
+def test_a_smoothed_gap_keeps_the_half_space_only_where_cells_carry_it(material, smoothing, named):
+    sim = Simulation(5e9, (.02,) * 3, dx=.001, boundary="cpml", cpml_layers=4, snap="declared")
+    sim.add_material("medium", **material)
+    sim.add(Box((.0003, .005, .005), (.0023, .015, .015)), material="medium")
+    hits = sim.preflight(subpixel_smoothing=smoothing).by_code("body_flush_on_absorber")
+    assert [hit.loc for hit in hits] == ["geometry[0] x-lo"] * named
+
+
+@pytest.mark.parametrize("smoothing", [True, "full_tensor"])
+def test_a_lossy_film_under_a_short_cover_is_a_smoothed_half_space(smoothing):
+    sim = Simulation(5e9, (.02,) * 3, dx=.001, boundary="cpml", cpml_layers=4, snap="declared")
+    sim.add_material("film", eps_r=1., sigma=.5)
+    sim.add_material("cover", eps_r=2.)
+    sim.add(Box((0., .005, .005), (.002, .015, .015)), material="film")
+    sim.add(Box((.0003, .005, .005), (.0015, .015, .015)), material="cover")
+    hits = sim.preflight(subpixel_smoothing=smoothing).by_code("body_flush_on_absorber")
+    assert [hit.loc for hit in hits] == ["geometry[0] x-lo"]
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("start, warned", [(.010, False), (.0099, True)])
+def test_three_cell_metal_gap_on_a_graded_profile(dtype, start, warned):
+    sim = Simulation(5e9, (.02,) * 3, dx=.001, boundary="cpml", cpml_layers=4, snap="declared",
+                     dy_profile=np.full(20, .001, dtype=dtype))
+    sim.add(Box((.005, .004, .008), (.015, .007, .012)), material="pec")
+    sim.add(Box((.005, start, .008), (.015, .013, .012)), material="pec")
+    assert any("Gap between PEC" in str(hit) for hit in sim.preflight()) is warned
+
+
+@pytest.mark.parametrize("chi3", [0., 1e-12])
+def test_only_kerr_susceptibility_reaches_the_absorber(chi3):
+    sim = Simulation(5e9, (.02,) * 3, dx=.001, boundary="cpml", cpml_layers=2)
+    sim.add_material("medium", eps_r=1., chi3=chi3)
+    sim.add(Box((0., .005, .005), (.003, .015, .015)), material="medium")
+    hits = sim.preflight().by_code("body_flush_on_absorber")
+    assert [hit.loc for hit in hits] == (["geometry[0] x-lo"] if chi3 else [])
+
+
+@pytest.mark.parametrize("entry", ["run", "forward"])
+@pytest.mark.parametrize("centre", [.010, .0043])
+def test_smoothing_uses_one_assembly_and_warns_once(monkeypatch, entry, centre):
+    import rfx.model.conductors as conductors
+
+    solve = conductors.solve_conductors
+    calls = []
+
+    def counted(*args, **kwargs):
+        calls.append(kwargs.get("report_only"))
+        return solve(*args, **kwargs)
+
+    monkeypatch.setattr(conductors, "solve_conductors", counted)
+    sim = Simulation(5e9, (.02,) * 3, dx=.001, boundary="cpml", cpml_layers=2, snap="declared")
+    sim.add_material("glass", eps_r=38.)
+    sim.add(Sphere((centre, .010, .010), .004), material="glass")
+    sim.add_material("board", eps_r=4.)
+    sim.add(Box((.017, .005, .005), (.020, .015, .015)), material="board")
+    sim.add(Box((.005, .0003, .005), (.015, .003, .015)), material="board")
+    sim.add_source((.010, .016, .010), "ez")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        getattr(sim, entry)(n_steps=2, subpixel_smoothing=True)
+    assert calls == [False]
+    messages = "\n".join(str(w.message) for w in caught)
+    assert messages.count("curved high-contrast") == 1
+    assert messages.count("the run models a half-space") == 1
+    assert "lie flush on the x-hi CPML face" in messages

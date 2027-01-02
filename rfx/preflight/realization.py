@@ -82,6 +82,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from rfx.boundaries._cell_mask import kept_mask
 from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask, sheet_sparse_edge_masks
 
 from rfx.core.jax_utils import is_tracer
@@ -233,8 +234,13 @@ class _EntryRealization:
         self.shape = shape
         self.shape_name = type(shape if declared_shape is None else declared_shape).__name__
         self.solved_shape = shape if solved_shape is None else solved_shape
+        from rfx.boundaries.pec import SheetGroup
+        self.parts: tuple = ()
+        if isinstance(sheet, SheetGroup):
+            self.parts = sheet.parts
+            kind, sheet = "compound", None
         self.kind = kind
-        self.cells = None if cells is None else np.asarray(cells, dtype=bool)
+        self.cells = kept_mask(cells)
         self.sheet = sheet
         self.wire = wire
         self.error = error
@@ -246,14 +252,14 @@ class _EntryRealization:
 
     @property
     def is_pec(self) -> bool:
-        return self.kind in ("volume", "sheet", "wire")
+        return self.kind in ("volume", "sheet", "wire", "compound")
 
     def edges(self, periodic, shape):
         """This entry's OWN realized ``(Mx, My, Mz)`` (numpy), cached."""
         if self._edges is None:
-            if self.kind == "volume":
-                self._edges = _realized_edges_np(
-                    self.cells, (), (), periodic, shape)
+            if self.kind in ("volume", "compound"):
+                self._edges = tuple(kept_mask(m) for m in _realized_edges_np(
+                    self.cells, self.parts, (), periodic, shape))
             elif self.kind == "sheet":
                 concrete = (isinstance(self.sheet.footprint, SheetFootprint)
                             and (self.sheet.unwrapped_footprint is None or
@@ -262,8 +268,8 @@ class _EntryRealization:
                 self._edges = (sheet_sparse_edge_masks(self.sheet, tuple(shape), periodic) if concrete
                                else _realized_edges_np(None, [self.sheet], (), periodic, shape))
             elif self.kind == "wire":
-                self._edges = _realized_edges_np(
-                    None, (), [self.wire], periodic, shape)
+                self._edges = tuple(kept_mask(m) for m in _realized_edges_np(
+                    None, (), [self.wire], periodic, shape))
             else:
                 self._edges = tuple(SparsePlaneMask.empty(tuple(shape)) for _ in range(3))
         return self._edges
@@ -294,7 +300,14 @@ class _EntryRealization:
                             shape=tuple(ctx.grid.shape))
         shape = tuple(ctx.grid.shape)
         try:
-            if self.kind == "volume":
+            if self.kind == "compound":
+                from rfx.geometry.rasterize_grid import classify_pec_entry
+                centres = cell_centres_from_nodes(coords, ctx.cell_sizes)
+                _, group, _ = classify_pec_entry(
+                    self.solved_shape, coords, centres, ctx.cell_sizes, name=self.name, grid=ctx.grid)
+                edges = _realized_edges_np(None, [interior_sheet_spec(s, ctx.grid)
+                                                  for s in group.parts], (), ctx.periodic, shape)
+            elif self.kind == "volume":
                 centres = cell_centres_from_nodes(coords, ctx.cell_sizes)
                 cells = interior_lattice_mask(
                     pec_volume_cell_mask(self.solved_shape, centres, ctx.cell_sizes, grid=ctx.grid), ctx.grid,
@@ -582,8 +595,8 @@ class _CampaignStaticsContext:
         def _tie(sheet, lo, hi):
             """(k_lo, k_hi) when the declared mid-plane is an exact
             half-cell tie between two node planes, else None — the same
-            comparison ``_nearest_plane`` resolves LOWER."""
-            if lo is None or hi is None:
+            comparison ``_nearest_plane`` resolves LOWER. A traced mesh has no node planes to compare."""
+            if lo is None or hi is None or self.nodes is None:
                 return None, None
             a = int(sheet.normal_axis)
             mid = 0.5 * (float(lo[a]) + float(hi[a]))
@@ -600,6 +613,7 @@ class _CampaignStaticsContext:
                     return mid, (k, k + 1)
             return mid, None
 
+        from rfx.boundaries.pec import SheetGroup
         from rfx.geometry.composite import drawn_entry, entry_labels
         from rfx.geometry.cross_section import section_entries
         sections = section_entries(sim, self.grid)
@@ -640,7 +654,7 @@ class _CampaignStaticsContext:
                     label=label, name=entry.material_name, shape=section, declared_shape=drawn_entry(entry).shape,
                     kind="volume", cells=cells, lo=lo, hi=hi, solved_shape=solved))
             elif sheet is not None:
-                mid, tie = _tie(sheet, lo, hi)
+                mid, tie = (None, None) if isinstance(sheet, SheetGroup) else _tie(sheet, lo, hi)
                 out.append(_EntryRealization(
                     label=label, name=entry.material_name, shape=section, declared_shape=drawn_entry(entry).shape,
                     kind="sheet", sheet=sheet, lo=lo, hi=hi, solved_shape=solved,
@@ -729,10 +743,11 @@ class _CampaignStaticsContext:
             e = copy.copy(entry)
             e._edges = None
             if e.cells is not None:
-                e.cells = interior_lattice_mask(
-                    e.cells, self.grid, cell_axes=(True, True, True))
+                e.cells = kept_mask(interior_lattice_mask(
+                    e.cells, self.grid, cell_axes=(True, True, True)))
             if e.sheet is not None:
                 e.sheet = interior_sheet_spec(e.sheet, self.grid)
+            e.parts = tuple(interior_sheet_spec(part, self.grid) for part in e.parts)
             if e.wire is not None:
                 e.wire = replace(e.wire, edges=tuple(
                     interior_lattice_mask(mask, self.grid,

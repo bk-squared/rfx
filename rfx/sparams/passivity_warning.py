@@ -64,7 +64,8 @@ def warn_if_singular_value_exceeds_one(s_params, freqs, *, extractor: str) -> No
         f"{excess.size} frequency bins, worst sigma_max = {1.0 + excess[k]:.6g}"
         f"{lower_bound} at {f[k] / 1e9:.6g} GHz. S is returned as extracted. "
         "A passive structure cannot scatter more power than it receives, "
-        "so these bins are an extraction or record artifact.",
+        "so these bins are an extraction or record artifact, or a near field "
+        "reaches a thin absorber: move the absorber away and compare S.",
         AccuracyWarning,
         stacklevel=user_stacklevel(),
     )
@@ -120,6 +121,7 @@ def warn_if_nonpassive_lumped_s11(s_params, freqs, *, extractor: str,
         f"|S11|>1; the single-cell extractor is unreliable where the incident "
         f"wave is weak (spectral band edges). Do not trust or optimize against "
         f"these bins: restrict the band to where the source has energy, or run "
-        f"longer so that the record holds the whole decay.", AccuracyWarning,
+        f"longer so that the record holds the whole decay. If the excess stays, a "
+        f"near field may reach a thin absorber: move the absorber away and compare.", AccuracyWarning,
         stacklevel=user_stacklevel(),
     )

@@ -32,11 +32,12 @@ ROUTES = [(kind, graded, entry, 'fixed') for kind in ('wire', 'lumped')
 
 
 def check_route(patch, route, *, delete=False):
-    """Observe live transport; identical manufactured plane totals have zero beta.
+    """Observe live transport of manufactured totals.
 
-    For reference planes the unchanged extractor rejects that manufactured
-    zero-beta input after the completed SimResult has been inspected. The
-    canonical nonsingular S construction is tested separately in check G.
+    For reference planes both drives get the same totals, so the matrix of
+    their waves has rank one. Whether the solve stops on it depends on the
+    processor's rounding. The completed SimResult has been inspected by then;
+    the canonical nonsingular S construction is tested separately in check G.
     """
     kind, graded, entry, mode = route
     sim = live.scene(kind, graded, boundary='cpml' if mode == 'decay' else 'pec')
@@ -72,9 +73,10 @@ def check_route(patch, route, *, delete=False):
         else:
             try:
                 result = live.call(sim, kind, entry, mode=mode)
-            except ValueError as error:
-                if kind != 'refplane' or 'the measured per-bin beta is non-positive' not in str(error):
+            except np.linalg.LinAlgError:
+                if not completed_records:
                     raise
+            if kind == 'refplane':
                 assert completed_records, 'reference-plane transport did not complete a scan'
                 result = completed_records[-1]
     if kind == 'refplane':

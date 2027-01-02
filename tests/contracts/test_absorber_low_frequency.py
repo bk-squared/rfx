@@ -76,6 +76,18 @@ def test_preflight_is_silent_where_the_absorber_works():
     assert not finding(16, np.array([.5e9, 1e9]))
 
 
+@pytest.mark.parametrize("axis, component", [("x", "ey"), ("y", "ex")])
+def test_the_planes_of_the_microstrip_s_matrix_are_named_by_what_they_read(axis, component):
+    from rfx.api._spec import _LineModePlaneEntry
+    from rfx.preflight.absorber_band import lowest_read
+
+    sim = Simulation(freq_max=5e9, domain=(20e-3, 20e-3, 20e-3), dx=1e-3)
+    sim.add_dft_plane_probe(axis=axis, coordinate=10e-3, component=component, freqs=jnp.array([1e9]), name="_internal")
+    assert lowest_read(sim)[1] == "DFT plane '_internal'"
+    sim._dft_planes[-1] = _LineModePlaneEntry(**vars(sim._dft_planes[-1]))
+    assert lowest_read(sim) == (1e9, "microstrip S-matrix")
+
+
 @pytest.mark.parametrize("layers,freq,percent", [(16, 80e6, "10 %"), (8, .5e9, "2.7 %")])
 def test_preflight_names_the_reflection_and_a_depth_that_is_enough(layers, freq, percent):
     issue, = finding(layers, np.array([freq, 2e9]))

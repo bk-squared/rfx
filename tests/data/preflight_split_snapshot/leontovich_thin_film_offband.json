@@ -12,7 +12,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_absorber_placement"
+        "source": "_validate_cfg_absorber_placement",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "thin_conductor_leontovich_thin_film",
@@ -29,7 +31,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_thin_conductor_surface_impedance"
+        "source": "_validate_cfg_thin_conductor_surface_impedance",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "thin_conductor_leontovich_band_offset",
@@ -50,7 +54,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_thin_conductor_surface_impedance"
+        "source": "_validate_cfg_thin_conductor_surface_impedance",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_effective_size",
@@ -85,7 +91,9 @@
           1.0
         ],
         "severity": "error",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 1,

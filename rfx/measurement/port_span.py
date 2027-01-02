@@ -222,20 +222,32 @@ class SolvedLine(NamedTuple):
 
 
 def solved_line(grid, materials, *, debye=None, lorentz=None, edges=None, sheets=None, pending=None,
-                occupancy=None, design_occupancy=None):
-    """The values of the field update for ``materials``, the drawn metal ``edges``, the run's ``sheets`` and the
-    conductor occupancy of the whole grid and of a design box."""
+                occupancy=None, design_occupancy=None, design_box=None):
+    """The values of the field update for ``materials`` with the medium of ``design_box`` in them, the drawn metal
+    ``edges``, the run's ``sheets`` and the conductor occupancy of the whole grid and of a design box."""
     from rfx.core.yee import component_e_materials
     from rfx.geometry.rasterize_grid import unpadded_high_walls
     from rfx.model.materials import electric_cell_sizes
     from rfx.model.occupancy import build_edge_keep
+    from rfx.model.overrides import with_region_values
     from rfx.model.volume_medium import smoothed_volume
 
     periodic = tuple(period is not None for period in grid_nodes(grid)[1])
     held = jax.tree_util.tree_map(jax.lax.stop_gradient, materials)
     with jax.ensure_compile_time_eval():
+        inside, edge_loss = None, None
+        if design_box is not None:
+            box = design_box.bounds
+            inside = tuple(slice(box[2 * a], box[2 * a + 1]) for a in range(3))
+            region = jax.tree_util.tree_map(jax.lax.stop_gradient, dict(eps_r=design_box.eps_r, sigma=design_box.sigma))
+            if isinstance(design_box.sigma, (tuple, list)):
+                edge_loss = region.pop("sigma")
+            held = with_region_values(held, box, **region)
         eps, sigma = component_e_materials(held, periodic, high_wall=unpadded_high_walls(grid),
                                            cell_sizes=electric_cell_sizes(grid))
+        if edge_loss is not None:
+            sigma = tuple(jnp.asarray(all_).at[inside].set(own)
+                          for all_, own in zip(sigma, edge_loss, strict=True))
         dt = grid.dt if is_tracer(grid.dt) else float(grid.dt)
         medium = smoothed_volume(held, pending=pending, sigma=sigma)
         if medium is not None:
@@ -381,7 +393,7 @@ def refuse_uneven_msl_lines(calculator, sim, entries, spans, trace_planes, grid,
 
 
 def refuse_uneven_wire_line(sim, port, specs, grid, materials, *, cells, debye=None, lorentz=None, edges=None,
-                            sheets=None, pending=None, occupancy=None, design_occupancy=None):
+                            sheets=None, pending=None, occupancy=None, design_occupancy=None, design_box=None):
     """``refuse_uneven_span`` for a wire port with reference planes, from the port to the farther plane."""
     far = specs[-1]
     own = "xyz".index(port.component[1])
@@ -397,4 +409,5 @@ def refuse_uneven_wire_line(sim, port, specs, grid, materials, *, cells, debye=N
                 if component != own or not home & {tuple(int(n) for n in cell) for cell in at}]
     refuse_uneven_span(
         span, solved_line(grid, materials, debye=debye, lorentz=lorentz, edges=edges, sheets=sheets,
-                          pending=pending, occupancy=occupancy, design_occupancy=design_occupancy), standing)
+                          pending=pending, occupancy=occupancy, design_occupancy=design_occupancy,
+                          design_box=design_box), standing)

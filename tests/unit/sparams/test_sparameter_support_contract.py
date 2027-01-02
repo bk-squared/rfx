@@ -204,39 +204,19 @@ def test_compute_msl_s_matrix_nu_laplace_not_fenced():
         sim.compute_msl_s_matrix(n_steps=1)
 
 
-def test_compute_msl_s_matrix_nu_eigenmode_still_fenced():
-    """The eigenmode J+M launch stays fenced on the NU lane — run_nonuniform has
-    no magnetic-source channel for the Schelkunoff H-source."""
+def test_compute_msl_s_matrix_nu_eigenmode_checks_the_realized_trace():
     sim = _nu_msl_sim(mode="eigenmode")
-    with pytest.raises(NotImplementedError, match="magnetic-source channel"):
+    with pytest.raises(RuntimeError, match="no realized PEC trace conductor"):
         sim.compute_msl_s_matrix(n_steps=1)
 
 
-def test_msl_nu_fence_message_parity_sparams_vs_preflight():
-    """Contract-test governance: the eigenmode-fence message must be byte-identical
-    between compute_msl_s_matrix (_sparams) and preflight_sparameters (_preflight),
-    so preflight never green-lights a config the method rejects (or vice versa).
-    The preflight report prefixes the message with "NotImplementedError: ".
-    """
-    sim_a = _nu_msl_sim(mode="eigenmode")
-    try:
-        sim_a.compute_msl_s_matrix(n_steps=1)
-        msg_sparams = None
-    except NotImplementedError as e:
-        msg_sparams = str(e)
-    assert msg_sparams is not None, "_sparams must fence eigenmode-on-NU"
-
-    sim_b = _nu_msl_sim(mode="eigenmode")
-    report = sim_b.preflight_sparameters(calculator="msl")
-    fence_issues = [str(i) for i in report.issues if "magnetic-source channel" in str(i)]
-    assert len(fence_issues) == 1, (
-        f"_preflight must surface the eigenmode fence exactly once; "
-        f"got {[str(i) for i in report.issues]}"
-    )
-    assert msg_sparams in fence_issues[0], (
-        "fence message drift: _sparams vs _preflight must stay byte-identical.\n"
-        f"  _sparams:        {msg_sparams!r}\n  _preflight issue: {fence_issues[0]!r}"
-    )
+def test_msl_nu_eigenmode_preflight_reports_rear_depth():
+    from tests.contracts.test_msl_mode_launch import _line
+    sim = _line(small=True, graded=True)
+    report = sim.preflight_sparameters(calculator="msl", include_general=True)
+    issues = [str(i) for i in report.issues if "absorber cells behind" in str(i)]
+    assert len(issues) == 2
+    assert all("8 absorber cells" in message and "16 cells" in message for message in issues)
 
 
 _NU_WG_PROFILES = {

@@ -27,7 +27,7 @@ import numpy as np
 
 from rfx.core.jax_utils import is_tracer
 from rfx.measurement.waveguide_power import (
-    power_wave_defined, power_wave_pair, flux_reflection, flux_scattering, warn_other_modes, warn_power_waves,
+    power_wave_defined, warn_other_modes, warn_power_waves,
 )
 from rfx.measurement.waveguide_s import (
     assemble_normalized_waveguide_column,
@@ -276,6 +276,10 @@ def compute_waveguide_s_matrix(
     """
     from rfx.runners._component_admission import refuse_component_calculator
     refuse_component_calculator("compute_waveguide_s_matrix", eps_override, sigma_override)
+    if (is_tracer(eps_override) or is_tracer(sigma_override)) and any(
+            entry.n_modes > 1 for entry in self._waveguide_ports):
+        raise RfxUnsupported("waveguide_port_medium_multimode_traced: use single-mode ports "
+                             "with a traced section medium")
     admit_traced_inputs("Simulation.compute_waveguide_s_matrix", locals())
     conformal_pec = _waveguide_stages._admit_waveguide_options(
         RfxUnsupported, conformal_pec, port_reference_sims, resolve_field_dtype, self, subpixel_smoothing,
@@ -421,8 +425,11 @@ def compute_waveguide_s_matrix(
     ref_materials_per_port, ref_pec_edge_masks_per_port, ref_pec_masks, ref_tensors_per_port = (
         _waveguide_stages._prepare_waveguide_references(grid, port_reference_sims, subpixel_smoothing))
 
+    declared_steps = n_steps
     if n_steps is None:
         n_steps = grid.num_timesteps(num_periods=num_periods)
+    from rfx.api._record_memory import admit_steps
+    admit_steps(self, n_steps, subject="compute_waveguide_s_matrix", from_periods=declared_steps is None)
     from rfx.model.pole_stability import courant_budget
     _, debye, lorentz = self._init_dispersion(
         materials, grid.dt, debye_spec, lorentz_spec, budget=courant_budget(grid),
@@ -431,7 +438,7 @@ def compute_waveguide_s_matrix(
 
     has_multimode, raw_cfgs, reference_medium = _waveguide_stages._prepare_waveguide_configs(
         _reference_medium, debye, entries, freqs, grid, lorentz, materials,
-        n_steps, normalize, pec_mask_wg, ref_materials_per_port, ref_pec_masks, self,
+        n_steps, normalize, pec_mask_wg, ref_materials_per_port, ref_pec_masks, self, base_materials,
     )
     if normalize and port_reference_sims is None:
         from rfx.boundaries.waveguide_edges import refuse_walls_missing_from_reference
@@ -457,12 +464,9 @@ def compute_waveguide_s_matrix(
         c.src_t0 != ref_t0 or c.src_tau != ref_tau for c in flat0[1:]
     )
     if need_unify and _incident_dc(flat0) is None:
-        raw_cfgs = [
-            cfg._replace(src_t0=ref_t0, src_tau=ref_tau)
-            if not isinstance(cfg, list)
-            else [c._replace(src_t0=ref_t0, src_tau=ref_tau) for c in cfg]
-            for cfg in raw_cfgs
-        ]
+        def unify(c):
+            return c._replace(src_t0=ref_t0, src_tau=ref_tau, table_pulse=(c.src_t0, c.src_tau))
+        raw_cfgs = [[unify(c) for c in cfg] if isinstance(cfg, list) else unify(cfg) for cfg in raw_cfgs]
 
     if subpixel_smoothing:
         from rfx.geometry.smoothing import refuse_pmc_smoothing
@@ -522,7 +526,8 @@ def compute_waveguide_s_matrix(
             self, waveguide_plane_positions, debye_spec, lorentz_spec, subpixel_smoothing,
         )
         _warn_if_ringdown_truncated(
-            settling_db_mm, tuple(port_names_mm), num_periods=float(num_periods),
+            settling_db_mm, tuple(port_names_mm), n_steps=declared_steps,
+            num_periods=None if declared_steps else float(num_periods),
             witnesses=settling_details_mm)
         _res_mm = realization_result(
             realized_geometry=realization_record,
@@ -662,7 +667,8 @@ def compute_waveguide_s_matrix(
     _port_names = tuple(entry.name for entry in entries)
     settling_db = np.asarray(settling_db, dtype=float)
     _warn_if_ringdown_truncated(
-        settling_db, _port_names, num_periods=float(num_periods), witnesses=settling_details,
+        settling_db, _port_names, num_periods=None if declared_steps else float(num_periods),
+        n_steps=declared_steps, witnesses=settling_details,
     )
     _ph_rms, _ph_meta = _waveguide_s21_phase_residual(
         s_params, freqs, reference_planes, device_cfgs, normalize=normalize,
@@ -754,7 +760,7 @@ def _compute_waveguide_s_matrix_nu(
         design variable) are wired only for ``normalize='flux'``: they
         are threaded into the *device* run so the traced eps flows
         through the jnp-native flux extraction and back to the
-        S-matrix gradient. The reference keeps the fixed section medium. They are
+        S-matrix gradient. The reference holds the medium of the ports in this run. They are
         rejected for ``normalize=True`` (its diagonal a_inc_ref
         denominator carries the band-edge fragility).
 
@@ -773,7 +779,8 @@ def _compute_waveguide_s_matrix_nu(
     if self._interface_eps == "dual_average":
         raise ValueError("interface_eps='dual_average' is not supported on the S-parameter NU lane")
     from rfx.runners.nonuniform import run_nonuniform_path
-    from rfx.measurement.waveguide_s import _port_waves
+    from rfx.measurement.waveguide_s import _port_waves, flux_column, refuse_another_reference_medium
+    from rfx.model.waveguide_medium import _at_hand
     from rfx.sources.waveguide_port import waveguide_plane_positions
 
     _flux_mode = (normalize == "flux")
@@ -808,8 +815,11 @@ def _compute_waveguide_s_matrix_nu(
         and not _axis_fully_closed(ax)
     )
     grid = self._build_nonuniform_grid(cpml_axes=cpml_axes)
+    declared_steps = n_steps
     if n_steps is None:
         n_steps = steps_for_periods(grid.dt, self._freq_max, num_periods)
+    from rfx.api._record_memory import admit_steps
+    admit_steps(self, n_steps, subject="compute_waveguide_s_matrix", from_periods=declared_steps is None)
 
     from rfx.preflight.waveguide import resolve_preflight_port_configs
     from rfx.runners.nonuniform import _build_waveguide_port_config_nu
@@ -817,7 +827,7 @@ def _compute_waveguide_s_matrix_nu(
     medium_cfgs = [_build_waveguide_port_config_nu(
         self, e, grid, resolve_waveguide_port_freqs(self, e), n_steps) for e in entries]
     medium_cfgs = resolve_preflight_port_configs(
-        self, grid, medium_cfgs, eps_override=eps_override, sigma_override=sigma_override)
+        self, grid, medium_cfgs, eps_override=_at_hand(eps_override), sigma_override=_at_hand(sigma_override))
     warn_power_waves(medium_cfgs)
     if _flux_mode:
         warn_other_modes(medium_cfgs, [entry.name for entry in entries])
@@ -875,6 +885,8 @@ def _compute_waveguide_s_matrix_nu(
                 "NU waveguide S-matrix expected one final cfg per "
                 "port on both device and reference runs"
             )
+        refuse_another_reference_medium(
+            [ref_wg[e.name] for e in original_entries], [dev_wg[e.name] for e in original_entries])
 
         value, detail = _paired_column_settling(
             [dev_wg[e.name] for e in original_entries],
@@ -909,21 +921,9 @@ def _compute_waveguide_s_matrix_nu(
                     "per-port flux spectra; run_nonuniform_path did "
                     "not return waveguide_port_flux."
                 )
-            P_inc = F_ref[drive_idx]
-            recv_col = []
-            for recv_idx in range(n_ports):
-                recv_name = original_entries[recv_idx].name
-                _, b_recv_dev = _port_waves(
-                    dev_wg[recv_name], ref_shift=ref_shifts[recv_idx],
-                )
-                defined = power_wave_pair(dev_wg[recv_name], ref_wg[drive_name])
-                if recv_idx == drive_idx:
-                    recv_col.append(flux_reflection(
-                        P_inc.minus(F_dev[drive_idx]).over(P_inc), b_recv_dev - b_own_ref, a_inc_ref, defined))
-                else:
-                    recv_col.append(flux_scattering(
-                        F_dev[recv_idx].root_over(P_inc), b_recv_dev, a_inc_ref, defined))
-            s_columns.append(recv_col)
+            s_columns.append(flux_column(
+                [dev_wg[e.name] for e in original_entries], F_dev, ref_wg[drive_name], F_ref[drive_idx],
+                (a_inc_ref, b_own_ref), drive_idx, ref_shifts, _port_waves))
             continue
 
         b_out_ref, b_out_dev = [], []
@@ -947,7 +947,8 @@ def _compute_waveguide_s_matrix_nu(
     settling_db = np.asarray(settling_runs, dtype=float)
     _warn_if_ringdown_truncated(
         settling_db, tuple(e.name for e in original_entries), witnesses=settling_details,
-        num_periods=float(num_periods),
+        num_periods=None if declared_steps else float(num_periods),
+        n_steps=declared_steps,
     )
     _s_params_nu = jnp.stack(
         [jnp.stack(col) for col in s_columns], axis=1)

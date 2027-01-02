@@ -219,6 +219,12 @@ class RingdownSpec:
         record: ``[window_start * T, split * T]``.
     sv_rel, unit_tol : float
         Pencil rank threshold and unit-circle tolerance (method step 3).
+        The default ``sv_rel`` sits just above single-precision rounding:
+        with a smaller one a float32 record yields poles made of noise. It
+        also drops every mode weaker than about that fraction of the window,
+        so a ``precision="float64"`` record of a high-Q structure can be
+        completed from a shorter run with a smaller value, such as 1e-10.
+        Judge that by ``WE``, not by the number of poles.
     passivity_tol : float
         Bar of the passivity witness: ``max |S_kk| <= 1 + passivity_tol``.
     source_off_tol : float

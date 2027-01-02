@@ -214,8 +214,7 @@ class _AdMemoryMixin:
         conductivity, or three for occupancy, plus streaming observation
         phase residuals read from the realized measurement carry. The six far-field
         faces share one phase; JAX 0.12.1 keeps it once per face, and the estimate
-        counts six from that version on. JAX 0.12.2 keeps whole-grid arrays at every
-        step, which the estimate does not count. A traced conductivity with
+        counts six from that version on. A traced conductivity with
         ``subpixel_smoothing="full_tensor"`` holds about 250 to 350 numbers per cell once,
         whatever ``n_steps`` is, where the fixed term counts 80: add about 1 kB per cell. The index of the step adds
         4 bytes per step to a tape that is not the bound named below, however it is
@@ -580,7 +579,7 @@ class _AdMemoryMixin:
                 selected_estimate=estimate, full_ad_fits=full_fits, segmented_fits=segmented_fits,
                 recommendation=f"{advice}; estimate {_format_memory_with_safety(memory, safety)}, target {_format_memory_gb(target)}"
                 + ("; counted for a traced material array: pass design='loads' for a gradient in lumped R, L or C alone"
-                   if getattr(self, "_lumped_rlc", ()) and design != "loads" and design_box is None and not graded else "")
+                   if getattr(self, "_lumped_rlc", ()) and design != "loads" and design_box is None else "")
                 + (f"; {estimate.warning}" if isinstance(estimate.checkpoint_every, tuple) else "")
                 + ("; one solve is counted, and a gradient of S (port_s11_freqs) keeps one tape per port"
                    if sum(p.is_port for p in self._ports) > 1 else ""))  # type: ignore[attr-defined]
@@ -598,9 +597,9 @@ class _AdMemoryMixin:
             model = tape_accounting(self, accounting, design_box=design_box, design=design,
                 checkpoint=True, segmented=True, distributed=distributed, n_steps=n,
                 checkpoint_every=1, n_warmup=warmup)
-            extra = accounting["sheet_bytes"] + accounting["ntff_bytes"] + model["resident_bytes"] + model["replay_table_bytes"]
+            extra = accounting["sheet_bytes"] + accounting["ntff_bytes"] + model["replay_table_bytes"]
             plan = plan_checkpoint_lengths(n - warmup, boundary_bytes=model["carry_bytes"],
-                step_bytes=model["tape_step_bytes"], static_bytes=model["c0_bytes"],
+                step_bytes=model["tape_step_bytes"], static_bytes=model["c0_bytes"] + model["resident_bytes"],
                 cotangents=cotangents, working_bytes=model["working_bytes"],
                 budget_bytes=target * 1e9 / safety - extra, max_levels=max_levels)
             estimate = self.estimate_ad_memory(n, available_memory_gb=available,

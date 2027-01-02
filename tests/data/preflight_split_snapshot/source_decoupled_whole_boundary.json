@@ -17,7 +17,9 @@
           7.0
         ],
         "severity": "error",
-        "source": "_validate_cfg_source_on_reflector_plane"
+        "source": "_validate_cfg_source_on_reflector_plane",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 1,

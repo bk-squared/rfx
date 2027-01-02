@@ -171,27 +171,29 @@ def test_progressive_optimize_distributed_true_runs_on_nu_mesh():
 
 
 @pytest.mark.parametrize("jit", [None, False, True])
-def test_progressive_optimize_distributed_rejects_uniform_mesh(jit):
-    """The optimizer always requests checkpointing, unavailable on uniform slabs."""
+def test_progressive_optimize_distributed_matches_one_device_on_a_uniform_mesh(jit):
     import jax
     import pytest
 
     if len(jax.devices()) < 2:
         pytest.skip("requires 2 devices (conftest XLA_FLAGS)")
 
-    factory = _make_factory()
     region = DesignRegion(
         corner_lo=(0.008, 0.008, 0.009),
         corner_hi=(0.012, 0.012, 0.012),
         eps_range=(1.0, 4.0),
     )
     schedule = [
-        ProgressiveStage(dx=1.0e-3, n_iters=1, lr=0.05, n_steps=10),
+        ProgressiveStage(dx=1.0e-3, n_iters=2, lr=0.05, n_steps=40),
     ]
-    message = "checkpoint"
     options = {} if jit is None else {"jit": jit}
-    with pytest.raises(NotImplementedError, match=message):
-        progressive_optimize(
-            factory, region, _loss, schedule,
-            verbose=False, skip_preflight=True, distributed=True, **options,
-        )
+
+    def losses(**lane):
+        return np.asarray(progressive_optimize(
+            _make_factory(), region, _loss, schedule,
+            verbose=False, skip_preflight=True, **lane,
+        ).loss_history)
+
+    one = losses()
+    assert one[0] != 0 and one[1] != one[0]
+    np.testing.assert_allclose(losses(distributed=True, **options), one, rtol=1e-4)

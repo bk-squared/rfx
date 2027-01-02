@@ -12,7 +12,9 @@
           -2.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "mesh_resolution",
@@ -25,14 +27,18 @@
           -2.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "no_sources",
         "loc": null,
         "numbers": [],
         "severity": "warning",
-        "source": "_validate_cfg_no_sources"
+        "source": "_validate_cfg_no_sources",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "off_lattice_design_edges",
@@ -55,7 +61,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -83,7 +91,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

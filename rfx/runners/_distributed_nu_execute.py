@@ -14,19 +14,6 @@ from rfx.api._spec import ForwardResult, _warn_if_nonfinite_result
 from rfx.sparams._record_selection import SReadPorts
 
 
-def _require_wrapped_records(records, step_kind):
-    if step_kind == "wrapped":
-        return
-    unsupported = [kind for kind in records.layouts if kind != "ntff"]
-    if unsupported:
-        labels = {"planes": "DFT planes", "flux": "flux monitors",
-                  "moments": "current moments", "snapshots": "field snapshots",
-                  "time_planes": "dft_time_records"}
-        names = ", ".join(labels[kind] for kind in unsupported)
-        raise NotImplementedError(
-            f"Graded multi-device {names} require the wrapped step; PMC is not supported")
-
-
 @host_assembly_scope
 def execute_from_materials(
     self,
@@ -217,13 +204,14 @@ def execute_from_materials(
     if _realized.ACTIVE is not None:
         _realized.sources(grid, materials, sources, "distributed_nu.sources")
     from rfx.model.electric_metrics import stage_forward_materials
-    sharded_grid = sharded_grid.select_step(debye_spec, lorentz_spec, self._boundary_spec, ports=bool(port_specs or self._msl_ports))
-    sharded_materials = stage_forward_materials(materials, sharded_grid.layout, mesh, uniform=sharded_grid.step_kind == 'wrapped')
+    sharded_materials = stage_forward_materials(materials, sharded_grid.layout, mesh)
     from rfx.measurement.echo_bound import sharded_echo_bound
     from rfx.measurement.read_bins import declared_read_bins
-    echo_bound = sharded_echo_bound(self, grid, sharded_materials, sharded_grid, mesh,
+    echo_bound = sharded_echo_bound(self, grid, sharded_materials, sharded_grid.layout, mesh,
         freqs=declared_read_bins(self, None if port_plan is None else port_plan.sp_freqs),
         debye=debye_spec, lorentz=lorentz_spec)
+    tail_inputs = None if getattr(self, "_ntff_witness", None) is None else dict(
+        materials=materials, debye=debye_spec, lorentz=lorentz_spec)
     del materials
 
     sharded_pec_mask = _conductors.stage_distributed_edges(
@@ -263,8 +251,8 @@ def execute_from_materials(
     from rfx.runners._distributed_records import SlabRecords
     records = SlabRecords(self, grid, sharded_grid.nx_per_rank, mesh,
                           sharded_materials.eps_r.dtype, n_steps, snapshot,
-                          product=stepping_product)
-    _require_wrapped_records(records, sharded_grid.step_kind)
+                          product=stepping_product, tail_inputs=tail_inputs)
+    del tail_inputs
 
     prepared_step.stage(stepping_product, grid=sharded_grid, materials=sharded_materials, pec_edges=sharded_pec_mask)
     result = prepared_step.advance(stepping_product, run_nonuniform_distributed_pec,
@@ -289,7 +277,7 @@ def execute_from_materials(
         gather_final_state=gather_final_state,
         pmc_faces=frozenset(self._boundary_spec.pmc_faces()),
         material_drive=tuple(material_drive),
-        port_plan=port_plan, msl_ports=bool(self._msl_ports), rlc_metas=rlc_metas,
+        port_plan=port_plan, rlc_metas=rlc_metas,
         slab_records=records,
         sheet_impedance=sheet_impedance,
         prepare_only=port_plan is not None,
@@ -322,11 +310,14 @@ def forward_from_materials(
     if not (kwargs.get("_drive_scan") or kwargs.get("_matrix_main")):
         warn_if_singular_value_exceeds_one(
             result.get('s_params'), result.get('s_param_freqs'), extractor="forward(distributed graded)")
+    series = result.get('time_series')
+    if series is None:
+        series = jnp.zeros((kwargs['n_steps'], 0))
     return pack_nu_forward_result(
         settling_echo_bound=result['settling_echo_bound'],
         realized_geometry=geometry_record,
         diagnostics=result.get('diagnostics', diagnostics),
-        time_series=result.get('time_series'), grid=grid, dt=grid.dt,
+        time_series=series, grid=grid, dt=grid.dt,
         s_params=result.get('s_params'), freqs=result.get('s_param_freqs'),
         wire_port_sparams=result.get('wire_port_sparams'),
         lumped_port_sparams=result.get('lumped_port_sparams'),
@@ -367,7 +358,9 @@ def dispatch_forward(self, *, plan, _solve_assembly, _call_args):
         checkpoint=True if _call_args["checkpoint"] is None else _call_args["checkpoint"],
         s_param_freqs=_call_args["port_s11_freqs"],
     )
-    result = solve_forward(self, call, lane=plan.lane)
+    from rfx.runners._distributed_advisory import with_split_axis_advisory
+    result = with_split_axis_advisory(
+        solve_forward(self, call, lane=plan.lane), _call_args["devices"], plan.lane)
     _warn_if_nonfinite_result(result, context="forward")
     return with_conductivity_record(self._attach_run_settling_witness(
         result, n_steps=plan.n_steps, num_periods=_call_args["num_periods"], context="forward"),

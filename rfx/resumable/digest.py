@@ -16,6 +16,7 @@ import jaxlib
 import numpy as np
 
 from rfx.backend import backend_class
+from rfx.core.drives import ScaledPulse
 from rfx.sources.sources import CWSource, CustomWaveform, GaussianPulse, ModulatedGaussian
 
 from .errors import BindingMismatchError, UnsupportedDynamicLeafError
@@ -77,6 +78,9 @@ def canonical(value, *, opaque=None):
     if type(value) is TableWaveform:
         return {"type": identity, "values": canonical(value.values, opaque=opaque),
                 "dt": canonical(value.dt, opaque=opaque)}
+    if type(value) is ScaledPulse:
+        return {"type": identity, "pulse": canonical(value.pulse, opaque=opaque),
+                "factors": canonical(value.factors, opaque=opaque)}
     if callable(value):
         if cls in (GaussianPulse, ModulatedGaussian, CWSource, CustomWaveform):
             return {"type": identity, "recipe": canonical(vars(value), opaque=opaque)}

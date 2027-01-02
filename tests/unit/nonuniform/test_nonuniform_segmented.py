@@ -78,9 +78,10 @@ def test_segmented_emit_false_works():
     assert np.asarray(fr.time_series).size == 0
 
 
-def test_uniform_rejects_competing_checkpoint_controls():
+@pytest.mark.parametrize("mesh", [{}, dict(dz_profile=np.full(10, 0.5e-3))], ids=["uniform", "graded"])
+def test_competing_checkpoint_controls_are_refused(mesh):
     sim = Simulation(freq_max=10e9, domain=(0.01, 0.01, 0.005), dx=0.5e-3,
-                     cpml_layers=4)
+                     cpml_layers=4, **mesh)
     sim.add_source((0.005, 0.005, 0.001), "ez")
     sim.add_probe((0.005, 0.005, 0.003), "ez")
     with pytest.raises(ValueError, match="checkpoint_every") as error:

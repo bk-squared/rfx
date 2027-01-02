@@ -24,7 +24,7 @@ import jax
 import numpy as np
 
 from rfx.core.jax_utils import is_tracer
-from rfx.geometry._smoothing_support import omitted, ranked, rounding
+from rfx.geometry._smoothing_support import omitted, ranked, root, rounding
 from rfx.model.line_streams import _merge_stream, _own_stream
 
 
@@ -109,6 +109,9 @@ def _line_interval(xp, shape, points, normal, reach, contact=None):
     Parallel face tests reuse the SDF's contact decision. Away from contact
     they retain its centre/half-size arithmetic on the shifted coordinates.
     Unused divisions and square roots have finite primal and AD operands.
+    A compiled call knows only up to rounding whether a line that touches a round side meets it. Such a line gets an
+    empty interval at the point of contact, and one that misses by little more has its ends there in reverse order.
+    So no end jumps along the line where two copies of the calculation disagree.
     """
     from rfx.geometry.csg import Box, Cylinder
 
@@ -135,17 +138,19 @@ def _line_interval(xp, shape, points, normal, reach, contact=None):
         cc = rr - shape.radius ** 2
         discriminant = bb * bb - aa * cc
         moving = aa > 0
-        positive = moving & (discriminant > 0)
-        root = xp.where(positive, xp.sqrt(xp.where(positive, discriminant, 1)), 0)
-        left = xp.where(moving, -bb - root, 0) / xp.where(moving, aa, 1)
-        right = xp.where(moving, -bb + root, 0) / xp.where(moving, aa, 1)
-        radial = xp.where(rr > 0, xp.sqrt(xp.where(rr > 0, rr, 1)), 0) - shape.radius
+        slack = 0. if xp is np else 2 * rounding(bb * bb, aa * rr, aa * shape.radius ** 2)
+        half = xp.where(discriminant > slack, root(xp, discriminant), 0)
+        if xp is not np:
+            half = xp.where(discriminant < -slack, -root(xp, -discriminant), half)
+        left = xp.where(moving, -bb - half, 0) / xp.where(moving, aa, 1)
+        right = xp.where(moving, -bb + half, 0) / xp.where(moving, aa, 1)
+        radial = root(xp, rr) - shape.radius
         inside = radial <= 0
         if contact is not None and contact.wall is not None:
             inside = inside | contact.wall
         left = xp.where(moving, left, xp.where(inside, -reach, reach))
         right = xp.where(moving, right, xp.where(inside, reach, -reach))
-        valid = ~moving | (discriminant >= 0)
+        valid = ~moving | (discriminant >= -4 * slack)
         lo = xp.maximum(lo, xp.where(valid, left, reach))
         hi = xp.minimum(hi, xp.where(valid, right, -reach))
     return lo, hi
@@ -156,16 +161,17 @@ def _outside_images(grid, shape, h_max):
     from itertools import product
     from rfx._internal._periodic import _fill_image_range, host_cells
 
-    padding = h_max if h_max is not None else max(float(grid.domain[a]) for a in range(3))
-    images = [_fill_image_range(grid, shape, a, padding=.5 * float(host_cells(grid, a)[0]) + padding)
-              if 'xyz'[a] in grid.periodic_axes else (0,) for a in range(3)]
-    return product(*images)
+    def images(a):
+        padding = h_max if h_max is not None else max(float(grid.domain[b]) for b in range(3))
+        return _fill_image_range(grid, shape, a, padding=.5 * float(host_cells(grid, a)[0]) + padding)
+
+    return product(*(images(a) if 'xyz'[a] in grid.periodic_axes else (0,) for a in range(3)))
 
 
 def _outside_pieces(xp, groups, current, coords, distance, normal, support,
                     background, masks, grid, *, normal_source, normal_image,
                     nominal_h_max=None, own_fill=False,
-                    contacts=None, component=None, readers=None):
+                    contacts=None, component=None, readers=None, selected=None, candidates=()):
     """Paint and merge the normal line once, in original declaration order.
 
     Shapes are filtered only with concrete declared bounds and widths.
@@ -175,6 +181,8 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, support,
     (:func:`_own_runs`) over the support [-inner, outer] and every body on
     the line, for :mod:`rfx.geometry._smoothing_cells`. ``readers`` maps
     (declared position, image) to a piece carried on through its partners.
+    For mapped singleton groups, ``selected`` is the declaration supplying
+    the surface and ``readers`` holds its stack by image.
     """
     import math
     from rfx.geometry.csg import Box, Sphere, Cylinder, declared_bounds
@@ -219,6 +227,7 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, support,
     face = -distance
     keys: dict = {}
     source_count = 0
+    chosen: dict = {}
     for declared_index, (shape, eps) in enumerate(entries):
         if declaration_groups is not None:
             member = declaration_groups[declared_index] == current and _has_sdf(shape)
@@ -245,7 +254,7 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, support,
             shifted = tuple(p + k * float(grid.domain[a]) if k else p
                             for a, (p, k) in enumerate(zip(coords, image)))
             contact = None if contacts is None else contacts.contact(component, shape, image)
-            own_line = own_fill and member
+            own_line = own_fill and (member if selected is None else declared_index in candidates)
             carried = (readers or {}).get((declared_index, image))
 
             def interval(hit):
@@ -259,13 +268,21 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, support,
             hidden = omitted(shape)
             if hidden is not None:
                 lo, hi = xp.where(hidden, reach, lo), xp.where(hidden, -reach, hi)
-            if own_line:
+            if selected is not None and own_line:
+                pick = selected == declared_index
+                line = (lo, hi, planar)
+                if image in chosen:
+                    line = tuple(xp.where(pick, v, prev) for v, prev in zip(line, chosen[image]))
+                chosen[image] = line
+                source_index = declared_index
+            elif own_line:
                 own_lines.append((lo, hi, planar))
             excluded = normal_source == source_index
             for k, source in zip(image, normal_image):
                 excluded = excluded & (k == source)
-            source_end = excluded & (hi >= lo) & (hi < reach) & (hi > -reach)
-            face = xp.where(source_end, hi, face)
+            if selected is None:
+                source_end = excluded & (hi >= lo) & (hi < reach) & (hi > -reach)
+                face = xp.where(source_end, hi, face)
             if hidden is not None:
                 excluded = excluded | hidden
             lo = xp.where(excluded, reach, xp.clip(lo, -reach, reach))
@@ -273,7 +290,7 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, support,
             hi = xp.maximum(lo, hi)
             sides = {}
             if contact is not None and not (source_index == 0 and len(supported) == 1
-                                            and not grid.periodic_axes):
+                                            and not grid.periodic_axes and (selected is None or len(entries) == 1)):
                 blocked, wall = _stationary_faces(xp, shape, shifted, normal, contact)
                 for a, (lower, upper) in blocked.items():
                     hit = (lower | upper) & (hi > lo)
@@ -288,6 +305,16 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, support,
             intervals.append((lo, hi, eps, code, sides))
             if own_fill:
                 bodies.append(LineBody(declared_index, image, shape, shifted, eps, key, lo, hi, excluded))
+    for image, line in chosen.items():
+        if readers and image in readers:
+            reader = readers[image]
+            line = reader.line(reader.points, normal, reach, line)
+        own_lines.append(line)
+        lo, hi, _ = line
+        source_end = (hi >= lo) & (hi < reach) & (hi > -reach)
+        for k, source in zip(image, normal_image):
+            source_end = source_end & (k == source)
+        face = xp.where(source_end, hi, face)
     broadcast = xp.broadcast_arrays(distance, background, *coords, *normal)[0]
     step = 0. if xp is np else rounding(reach, *coords)
     low, high, covers = line_pieces(xp, xp.full_like(broadcast, reach), [entry[:2] for entry in intervals], step)
@@ -448,11 +475,13 @@ def _select(xp, mask, yes, no):
     return _SegmentContent(*(xp.where(mask, a, b) for a, b in zip(yes, no)))
 
 
-def _portion_weight(xp, low, high, face, end, start=None, cdf=None, gaps=None, step=0.):
+def _portion_weight(xp, low, high, face, end, start=None, cdf=None, gaps=None, step=0., *,
+                    mapped=False):
     """Measure a painted run or a contact on the same consumed portion.
 
     A run that ends where the portion does takes the portion's end: the own face, painted last, moves over it.
-    ``step`` is the rounding of an end in a compiled call.
+    ``step`` is the rounding of an end in a compiled call. ``mapped`` batches short gap lists, only to bound the
+    interval-by-gap temporary.
     """
     def cut(lo, hi, start, end):
         lo = xp.where(lo > start + step, lo, start)
@@ -460,6 +489,12 @@ def _portion_weight(xp, low, high, face, end, start=None, cdf=None, gaps=None, s
         return lo, xp.where(hi > lo, hi, lo)
 
     if gaps is not None:
+        if mapped and len(gaps) <= 3:
+            def share(a, b):
+                lo, hi = cut(low, high, a, b)
+                return hi - lo
+            starts, ends = (xp.stack(xp.broadcast_arrays(*row)) for row in zip(*gaps))
+            return sum(jax.vmap(share)(starts, ends))
         return sum(hi - lo for lo, hi in (cut(low, high, a, b) for a, b in gaps))
     start = face if start is None else xp.maximum(face, start)
     lo, hi = cut(low, high, start, xp.maximum(start, end))
@@ -474,7 +509,11 @@ def _support_content(xp, pieces, face, end, *, start=None, cdf=None, signed=None
     sides act in parallel. For a crossing E edge the two parallel mixtures
     (including the source fill) act in series along that edge.
     """
+    mapped = mixture is not None and isinstance(mixture[2], jax.core.Tracer)
+
     def integrate(line):
+        if mapped and own is not None:
+            return _segment_content(xp, line, face, end, own=own)
         result = _segment_content(xp, line, face, end, start=start, cdf=cdf)
         if own is not None:
             gaps = _segment_content(xp, line, face, end, gaps=own.gaps)
@@ -493,7 +532,8 @@ def _support_content(xp, pieces, face, end, *, start=None, cdf=None, signed=None
     ordinary = integrate(pieces)
     depth = _portion_weight(xp, paint.low, paint.high, face, end, start, cdf, step=paint.step)
     if own is not None:
-        gaps = _portion_weight(xp, paint.low, paint.high, face, end, gaps=own.gaps, step=paint.step)
+        gaps = _portion_weight(xp, paint.low, paint.high, face, end, gaps=own.gaps, step=paint.step,
+                               mapped=mapped)
         depth = xp.where(own.thin, gaps, depth)
     total = xp.sum(depth, axis=0)
     right = (paint.low <= face) & (paint.high > face)
@@ -511,7 +551,9 @@ def _side_cuts(xp, paint, signed, face, positive):
     individual cuts. A signed edge or face fixes its own axial side.
     """
     cuts = {}
-    fraction = float(not positive)
+    mapped = isinstance(positive, jax.core.Tracer)
+    negative = 1. - positive if mapped else float(not positive)
+    fraction = negative
     for a, (minus, plus) in enumerate(paint.widths):
         if a not in paint.axes and not any(isinstance(k, tuple) and k[1] == a for k in paint.axes):
             continue
@@ -519,15 +561,17 @@ def _side_cuts(xp, paint, signed, face, positive):
         if signed is not None and signed[0] == a:
             weight = float(signed[1] < 0)
         second = paint.second[a]
-        cuts[a] = xp.where(second, float(not positive), weight)
-        fraction = xp.where(second, (1 - weight) if positive else weight, fraction)
+        cuts[a] = xp.where(second, negative, weight)
+        half = xp.where(positive, 1 - weight, weight) if mapped else (1 - weight) if positive else weight
+        fraction = xp.where(second, half, fraction)
     for a, radial in paint.axes.items():
         if radial is not None:
             _, c, _ = a
             widths = list(paint.widths)
             minus, plus = widths[c]
             if signed is None or signed[0] != c:
-                widths[c] = (0., plus) if positive else (minus, 0.)
+                widths[c] = ((xp.where(positive, 0., minus), xp.where(positive, plus, 0.)) if mapped
+                             else (0., plus) if positive else (minus, 0.))
             cuts[a] = _Generator(radial, tuple(widths)).inside(xp, signed, face)
     return cuts, fraction
 
@@ -571,25 +615,37 @@ def _paint_half(xp, paint, cuts, fraction, depth, targets):
 def _transverse_content(xp, paint, depth, ordinary, signed, face, mixture):
     """Average across each interval before integrating its inverse along the normal."""
     targets = []
+    mapped = mixture is not None and isinstance(mixture[2], jax.core.Tracer)
     if mixture is not None:
         component = mixture[2]
         targets = [a for a, radial in paint.axes.items()
-                   if component is None or component == a or (radial is not None and component in a[:2])]
+                   if mapped or component is None or component == a or (radial is not None and component in a[:2])]
     mean = 0.
     below = dict.fromkeys(targets, 0.)
     weights = dict.fromkeys(targets, 0.)
     visible = dict.fromkeys(paint.axes, 0.)
-    for positive in (False, True):
-        cuts, fraction = _side_cuts(xp, paint, signed, face, positive)
-        if xp is np and not np.any(fraction):
-            continue
-        part, partial, hits = _paint_half(xp, paint, cuts, fraction, depth, targets)
-        mean = mean + part
-        for a in targets:
-            below[a] = below[a] + partial[a]
-            weights[a] = weights[a] + fraction * cuts[a]
-        for a in hits:
-            visible[a] = visible[a] + hits[a]
+    if mapped:
+        def side(positive):
+            cuts, fraction = _side_cuts(xp, paint, signed, face, positive)
+            part, partial, hits = _paint_half(xp, paint, cuts, fraction, depth, targets)
+            return (part, tuple(partial.values()), tuple(fraction * cuts[a] for a in targets),
+                    tuple(hits[a] for a in targets))
+
+        halves = jax.lax.map(side, xp.asarray([False, True]))
+        mean, shares, areas, hits = jax.tree.map(lambda v: v[0] + v[1], halves)
+        below, weights, visible = (dict(zip(targets, values)) for values in (shares, areas, hits))
+    else:
+        for positive in (False, True):
+            cuts, fraction = _side_cuts(xp, paint, signed, face, positive)
+            if xp is np and not np.any(fraction):
+                continue
+            part, partial, hits = _paint_half(xp, paint, cuts, fraction, depth, targets)
+            mean = mean + part
+            for a in targets:
+                below[a] = below[a] + partial[a]
+                weights[a] = weights[a] + fraction * cuts[a]
+            for a in hits:
+                visible[a] = visible[a] + hits[a]
     hit = False
     for a in visible:
         if signed is None or signed[0] != a:
@@ -605,22 +661,38 @@ def _series_content(xp, paint, mean, weights, below, visible, mixture):
     """Project each plane separately and weight overlapping projections by visible area."""
     f, eps, component = mixture
     series: dict = {}
-    for a, w in weights.items():
-        crossing = (visible[a] > 0) & (w > 0) & (w < 1)
-        low = xp.where(crossing, below[a], 1.) / xp.where(crossing, w, 1.)
-        high = xp.where(crossing, mean - below[a], 1.) / xp.where(crossing, 1 - w, 1.)
+
+    def project(w, part, seen):
+        crossing = (seen > 0) & (w > 0) & (w < 1)
+        low = xp.where(crossing, part, 1.) / xp.where(crossing, w, 1.)
+        high = xp.where(crossing, mean - part, 1.) / xp.where(crossing, 1 - w, 1.)
         low, high = (f * eps + (1 - f) * v for v in (low, high))
         inv = w / low + (1 - w) / high
+        return crossing, low, high, inv
+
+    mapped = isinstance(component, jax.core.Tracer)
+    if mapped:
+        def stack(values):
+            return xp.stack(xp.broadcast_arrays(*(values[a] for a in weights)))
+        projected_rows = jax.vmap(project)(stack(weights), stack(below), stack(visible))
+    for i, (a, w) in enumerate(weights.items()):
+        if mapped:
+            crossing, low, high, inv = (row[i] for row in projected_rows)
+        else:
+            crossing, low, high, inv = project(w, below[a], visible[a])
         radial = paint.axes[a]
         directions = [(a, 1.)] if radial is None else [(b, radial[b]) for b in a[:2]]
         for b, n in directions:
-            if component is not None and b != component:
+            if not mapped and component is not None and b != component:
                 continue
             projected = inv
             if radial is not None:
                 parallel = 1 / (w * low + (1 - w) * high)
                 projected = parallel + n * n * (inv - parallel)
             area = xp.where(crossing, visible[a], 0.)
+            if mapped and b not in series:
+                series[b] = (area, projected)
+                continue
             old_area, old = series.get(b, (0., projected))
             total = area + old_area
             fraction = area / xp.where(total > 0, total, 1.)
@@ -629,7 +701,7 @@ def _series_content(xp, paint, mean, weights, below, visible, mixture):
     return {b: (area > 0, value) for b, (area, value) in series.items()}
 
 
-def _segment_content(xp, pieces, face, end, *, start=None, cdf=None, gaps=None):
+def _segment_content(xp, pieces, face, end, *, start=None, cdf=None, gaps=None, own=None):
     """Return (<eps>, <1/eps>, single, eps_min, eps_max) on a portion.
 
     CDF weights integrate a dual face; otherwise depth is uniform. ``gaps``
@@ -641,6 +713,9 @@ def _segment_content(xp, pieces, face, end, *, start=None, cdf=None, gaps=None):
     Portions outside the finite window may be requested only for bulk nodes whose results are discarded.
     """
     weight = _portion_weight(xp, pieces.lo, pieces.hi, face, end, start, cdf, gaps, pieces.step)
+    if own is not None:
+        gap_weight = _portion_weight(xp, pieces.lo, pieces.hi, face, end, gaps=own.gaps, step=pieces.step, mapped=True)
+        weight = xp.where(own.thin, gap_weight, weight)
     right = (pieces.lo <= face) & (pieces.hi > face)
     fallback = xp.sum(xp.where(right, pieces.eps, 0), axis=0)
     fallback = xp.where(xp.any(right, axis=0), fallback, pieces.eps[-1])

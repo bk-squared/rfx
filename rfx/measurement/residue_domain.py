@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.signal import firwin
 
 from rfx.measurement.matrix_pencil import _pencil_columns, _residue_block_plan, _residue_memory_bytes
 
@@ -148,6 +147,7 @@ class _ResidueDomain:
         Combining the displacement before exp keeps every real argument
         nonpositive, including the retained-to-original END displacement.
         """
+        from scipy.signal import firwin
         gain = np.ones(s.size, dtype=np.complex128)
         growing = s.real > 0
         stride, delta, radius, pass_gain = 1, 0, 0, 1.

@@ -12,7 +12,9 @@
           254.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_absorber_placement"
+        "source": "_validate_cfg_absorber_placement",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "body_flush_on_absorber",
@@ -23,7 +25,9 @@
           4350.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_body_flush_on_absorber"
+        "source": "_validate_cfg_body_flush_on_absorber",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "lossless_q",
@@ -36,7 +40,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_lossless_resonator_in_absorber"
+        "source": "_validate_cfg_lossless_resonator_in_absorber",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "off_lattice_design_edges",
@@ -65,7 +71,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "conductor_in_thin_absorber",
@@ -89,7 +97,9 @@
           4.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_conductor_in_thin_absorber"
+        "source": "_validate_cfg_conductor_in_thin_absorber",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "conductor_in_thin_absorber",
@@ -113,7 +123,9 @@
           4.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_conductor_in_thin_absorber"
+        "source": "_validate_cfg_conductor_in_thin_absorber",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "thin_absorber",
@@ -139,7 +151,9 @@
           16.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_thin_absorber"
+        "source": "_validate_cfg_thin_absorber",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -172,7 +186,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -206,7 +222,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -222,7 +240,9 @@
           1.27591706539
         ],
         "severity": "info",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

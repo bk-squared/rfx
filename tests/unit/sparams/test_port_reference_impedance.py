@@ -208,6 +208,8 @@ def test_t2_msl_thru_at_its_line_z0_is_bit_identical(monkeypatch):
 
 @pytest.mark.filterwarnings("ignore::UserWarning")
 def test_t3_msl_thru_is_referenced_to_the_declared_impedance(monkeypatch):
+    from tests._msl_voltage_current import read_by_voltage_and_current
+    read_by_voltage_and_current(monkeypatch)
     res = _thru().compute_msl_s_matrix(freqs=FREQS, num_periods=2.0)
     _unpatched(monkeypatch)
     at_line = _thru().compute_msl_s_matrix(freqs=FREQS, num_periods=2.0)
@@ -442,4 +444,3 @@ def test_renormalize_power_waves_rejects_complex_traced_references(which):
         with pytest.raises(ValueError, match="real"):
             jax.jit(call)(jnp.array([50.0 + 10.0j]))
     assert not [w for w in caught if issubclass(w.category, np.exceptions.ComplexWarning)]
-

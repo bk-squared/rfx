@@ -11,7 +11,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_lossless_resonator_in_absorber"
+        "source": "_validate_cfg_lossless_resonator_in_absorber",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_effective_size",
@@ -33,7 +35,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "off_lattice_design_edges",
@@ -62,7 +66,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "msl_port_conductor_planes",
@@ -76,7 +82,52 @@
           0.01
         ],
         "severity": "error",
-        "source": "_check_msl_port_geometry"
+        "source": "_check_msl_port_geometry",
+        "subject_names": {
+          "msl_port[0]": "checked"
+        },
+        "values": {
+          "declared_plane_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.011
+          },
+          "observed_plane_m_0": {
+            "limit": null,
+            "unit": null,
+            "value": 0.006
+          },
+          "observed_plane_m_1": {
+            "limit": null,
+            "unit": null,
+            "value": 0.01
+          },
+          "owner": {
+            "limit": null,
+            "unit": null,
+            "value": "MSL port 'checked'"
+          },
+          "plane_index": {
+            "limit": null,
+            "unit": null,
+            "value": 11
+          },
+          "realized_plane_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.011
+          },
+          "role": {
+            "limit": null,
+            "unit": null,
+            "value": "trace"
+          },
+          "width_node": {
+            "limit": null,
+            "unit": null,
+            "value": 10
+          }
+        }
       },
       {
         "code": "msl_port_geometry",
@@ -96,7 +147,62 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_check_msl_port_geometry"
+        "source": "_check_msl_port_geometry",
+        "subject_names": {
+          "msl_port[0]": "checked"
+        },
+        "values": {
+          "clearance_height_ratio": {
+            "limit": null,
+            "unit": null,
+            "value": 1.9292893218813454
+          },
+          "edge_origin": {
+            "limit": null,
+            "unit": null,
+            "value": "solved trace edge (each free edge 0.354 cell by the rule 1/4*sqrt(h_t^2 + h_n^2), h_n/h_t = 1)"
+          },
+          "lateral_clearance_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.009646446609406726
+          },
+          "port_name": {
+            "limit": null,
+            "unit": null,
+            "value": "checked"
+          },
+          "recommended_clearance_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.009999999999999998
+          },
+          "side": {
+            "limit": null,
+            "unit": null,
+            "value": "\u2212y"
+          },
+          "substrate_height_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.004999999999999999
+          },
+          "trace_width_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.004
+          },
+          "wall": {
+            "limit": null,
+            "unit": null,
+            "value": "CPML"
+          },
+          "width_axis": {
+            "limit": null,
+            "unit": null,
+            "value": "y"
+          }
+        }
       },
       {
         "code": "msl_port_geometry",
@@ -116,7 +222,62 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_check_msl_port_geometry"
+        "source": "_check_msl_port_geometry",
+        "subject_names": {
+          "msl_port[0]": "checked"
+        },
+        "values": {
+          "clearance_height_ratio": {
+            "limit": null,
+            "unit": null,
+            "value": 1.9292893218813454
+          },
+          "edge_origin": {
+            "limit": null,
+            "unit": null,
+            "value": "solved trace edge (each free edge 0.354 cell by the rule 1/4*sqrt(h_t^2 + h_n^2), h_n/h_t = 1)"
+          },
+          "lateral_clearance_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.009646446609406726
+          },
+          "port_name": {
+            "limit": null,
+            "unit": null,
+            "value": "checked"
+          },
+          "recommended_clearance_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.009999999999999998
+          },
+          "side": {
+            "limit": null,
+            "unit": null,
+            "value": "+y"
+          },
+          "substrate_height_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.004999999999999999
+          },
+          "trace_width_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.004
+          },
+          "wall": {
+            "limit": null,
+            "unit": null,
+            "value": "CPML"
+          },
+          "width_axis": {
+            "limit": null,
+            "unit": null,
+            "value": "y"
+          }
+        }
       },
       {
         "code": "msl_port_geometry",
@@ -129,7 +290,57 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_check_msl_port_geometry"
+        "source": "_check_msl_port_geometry",
+        "subject_names": {
+          "msl_port[0]": "checked"
+        },
+        "values": {
+          "clearance_height_ratio": {
+            "limit": null,
+            "unit": null,
+            "value": 1.6000000000000003
+          },
+          "direction": {
+            "limit": null,
+            "unit": null,
+            "value": "+x"
+          },
+          "feed_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.008
+          },
+          "port_name": {
+            "limit": null,
+            "unit": null,
+            "value": "checked"
+          },
+          "propagation_axis": {
+            "limit": null,
+            "unit": null,
+            "value": "x"
+          },
+          "recommended_clearance_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.009999999999999998
+          },
+          "side": {
+            "limit": null,
+            "unit": null,
+            "value": "\u2212x"
+          },
+          "source_clearance_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.008
+          },
+          "wall": {
+            "limit": null,
+            "unit": null,
+            "value": "CPML"
+          }
+        }
       },
       {
         "code": "msl_port_geometry",
@@ -150,7 +361,72 @@
           11.0
         ],
         "severity": "warning",
-        "source": "_check_msl_port_geometry"
+        "source": "_check_msl_port_geometry",
+        "subject_names": {
+          "msl_port[0]": "checked"
+        },
+        "values": {
+          "direction": {
+            "limit": null,
+            "unit": null,
+            "value": "+x"
+          },
+          "distinct_probe_count": {
+            "limit": null,
+            "unit": null,
+            "value": 1
+          },
+          "duplicate_probe_count": {
+            "limit": null,
+            "unit": null,
+            "value": 4
+          },
+          "port_name": {
+            "limit": null,
+            "unit": null,
+            "value": "checked"
+          },
+          "probe_count": {
+            "limit": null,
+            "unit": null,
+            "value": 5
+          },
+          "probe_m_0": {
+            "limit": null,
+            "unit": null,
+            "value": 0.024
+          },
+          "probe_m_1": {
+            "limit": null,
+            "unit": null,
+            "value": 0.024
+          },
+          "probe_m_2": {
+            "limit": null,
+            "unit": null,
+            "value": 0.024
+          },
+          "probe_m_3": {
+            "limit": null,
+            "unit": null,
+            "value": 0.024
+          },
+          "probe_m_4": {
+            "limit": null,
+            "unit": null,
+            "value": 0.024
+          },
+          "probe_offset_cells": {
+            "limit": null,
+            "unit": null,
+            "value": 25
+          },
+          "probe_spacing_cells": {
+            "limit": null,
+            "unit": null,
+            "value": 2
+          }
+        }
       },
       {
         "code": "thin_absorber",
@@ -166,7 +442,9 @@
           16.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_thin_absorber"
+        "source": "_validate_cfg_thin_absorber",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 1,

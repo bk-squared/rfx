@@ -129,7 +129,6 @@ def test_a_sample_reads_the_same_wherever_it_stands(start):
         assert np.max(np.abs(turned)) < np.deg2rad(3.), np.rad2deg(turned)
 
 
-@known(3766, "the phase of a short jumps where the planes sit at a multiple of a quarter wave")
 def test_the_phase_of_a_short_follows_the_line():
     """The short is 40 mm from the port."""
     band = np.linspace(2e9, 4e9, 81)

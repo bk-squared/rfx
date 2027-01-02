@@ -5,6 +5,7 @@ from __future__ import annotations
 import jax.numpy as jnp
 from rfx._internal._axis_frame import Direction
 from rfx.core.yee import EPS_0, MU_0
+from rfx.model.waveguide_medium import source_node_change, source_step_change
 from rfx.model.waveguide_modes import (
     WaveguidePortConfig,
 )
@@ -34,11 +35,11 @@ def _soft_pulse(cfg, t):
 def _h_coefficient(cfg, dt, dx):
     from rfx.core.yee import MaterialArrays, component_h_materials
     mu_abs = component_h_materials(MaterialArrays(None, None, cfg.medium.mu_r), high_wall=(False, False, False))[0] * MU_0
-    return dt / (mu_abs * dx)
+    return dt / (mu_abs * dx) * (1 - source_step_change(cfg))
 
 
 def _e_coefficient(cfg, dt, dx):
-    return dt / (EPS_0 * cfg.medium.eps_r * dx)
+    return dt / (EPS_0 * cfg.medium.eps_r * dx) * (1 - source_node_change(cfg, dt))
 
 
 def guard_waveguide_drive(cfg, dt, dx_h, dx_e, n_steps):
@@ -167,6 +168,9 @@ def apply_waveguide_port_e(state, cfg: WaveguidePortConfig,
 
     safe_step = jnp.clip(jnp.asarray(step, dtype=jnp.int32), 0, table_size - 1)
     h_inc_scalar = cfg.src_amp * table[safe_step]
+    drive = getattr(getattr(cfg, "section_change", None), "drive", None)
+    if drive is not None:
+        h_inc_scalar = h_inc_scalar + cfg.src_amp * drive[safe_step].astype(table.dtype)
 
     direction = Direction.parse(cfg.direction)
     e_plane_index, _ = direction.launch_planes(cfg.x_index)

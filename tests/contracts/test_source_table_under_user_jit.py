@@ -209,19 +209,6 @@ def test_coax_staggered_samples_under_user_jit(monkeypatch):
     assert_builder_samples_under_user_jit(monkeypatch, build, waveform, 2)
 
 
-def test_msl_jm_samples_under_user_jit(monkeypatch):
-    from rfx.sources.msl_port import make_msl_port_sources_jm
-
-    grid = SimpleNamespace(dt=7.5e-13, dx=1e-3)
-    waveform = GaussianPulse(f0=2.4e9, bandwidth=1.2)
-    port = SimpleNamespace(excitation=waveform, direction="+x")
-
-    def build():
-        return make_msl_port_sources_jm(grid, port, None, 2000, None, dtype='float32')
-
-    assert_builder_samples_under_user_jit(monkeypatch, build, waveform, 2)
-
-
 @pytest.mark.parametrize("parameter", ["dt", "amplitude", "f0", "bandwidth", "cutoff"])
 def test_traced_source_parameters_keep_the_traced_path(parameter):
     base = GaussianPulse(f0=2.4e9, bandwidth=1.2)

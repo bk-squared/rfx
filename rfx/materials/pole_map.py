@@ -1,5 +1,5 @@
 """Realization and edge reduction of spatial Lorentz pole declarations."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import jax
@@ -25,6 +25,15 @@ class SampledPoleMap:
 
     def __iter__(self):
         return iter((self.omega_0, self.delta, self.kappa))
+
+
+def window_map(pole, window):
+    """A sampled map on the cells of a box window; a scalar pole as it is."""
+    if not isinstance(pole, SampledPoleMap):
+        return pole
+    kappa = (RelativeStrength(pole.kappa.reference, window.cells(pole.kappa.value))
+             if isinstance(pole.kappa, RelativeStrength) else window.cells(pole.kappa))
+    return replace(pole, delta=window.cells(pole.delta), kappa=kappa)
 
 
 def is_map(pole):

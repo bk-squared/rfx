@@ -20,14 +20,96 @@
           2.0
         ],
         "severity": "warning",
-        "source": "line_stub_findings"
+        "source": "line_stub_findings",
+        "subject_names": {
+          "msl_port[0]": "msl_0"
+        },
+        "values": {
+          "axis": {
+            "limit": null,
+            "unit": null,
+            "value": "x"
+          },
+          "band_hi_hz": {
+            "limit": null,
+            "unit": null,
+            "value": 5000000000.0
+          },
+          "band_lo_hz": {
+            "limit": null,
+            "unit": null,
+            "value": 0.0
+          },
+          "declared_overhang_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.002
+          },
+          "effective_length_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.0021054808412693513
+          },
+          "end_extension_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.00010548084126935123
+          },
+          "eps_eff": {
+            "limit": null,
+            "unit": null,
+            "value": 2.8693862252597855
+          },
+          "fifth_frequency_hz": {
+            "limit": null,
+            "unit": null,
+            "value": 105071496410.90814
+          },
+          "frequency_hz": {
+            "limit": null,
+            "unit": null,
+            "value": 21014299282.18163
+          },
+          "mismatch": {
+            "limit": null,
+            "unit": null,
+            "value": ""
+          },
+          "overhang_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.002
+          },
+          "port_name": {
+            "limit": null,
+            "unit": null,
+            "value": "msl_0"
+          },
+          "port_node_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.002
+          },
+          "relation": {
+            "limit": null,
+            "unit": null,
+            "value": "outside the refusal interval for the band you read"
+          },
+          "third_frequency_hz": {
+            "limit": null,
+            "unit": null,
+            "value": 63042897846.54489
+          }
+        }
       },
       {
         "code": "pec_faces_finite_pec",
         "loc": null,
         "numbers": [],
         "severity": "warning",
-        "source": "_validate_cfg_pec_faces_with_finite_pec"
+        "source": "_validate_cfg_pec_faces_with_finite_pec",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "lossless_q",
@@ -40,7 +122,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_lossless_resonator_in_absorber"
+        "source": "_validate_cfg_lossless_resonator_in_absorber",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "pec_box_one_cell",
@@ -55,7 +139,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_pec_realization"
+        "source": "_validate_cfg_pec_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "off_lattice_design_edges",
@@ -82,7 +168,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_cavity_spacing",
@@ -100,7 +188,9 @@
           -5.51
         ],
         "severity": "warning",
-        "source": "_validate_cfg_sheet_cavity_thickness"
+        "source": "_validate_cfg_sheet_cavity_thickness",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "msl_port_geometry",
@@ -123,7 +213,77 @@
           32.0
         ],
         "severity": "warning",
-        "source": "_check_msl_port_geometry"
+        "source": "_check_msl_port_geometry",
+        "subject_names": {
+          "msl_port[0]": "msl_0"
+        },
+        "values": {
+          "conductor_gap_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.00024000000000000003
+          },
+          "declared_ground_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.0
+          },
+          "declared_trace_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.000254
+          },
+          "ground_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.0
+          },
+          "material_extent_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.00024000000000000003
+          },
+          "material_slots": {
+            "limit": null,
+            "unit": null,
+            "value": 3
+          },
+          "normal_axis": {
+            "limit": null,
+            "unit": null,
+            "value": "z"
+          },
+          "normal_intervals": {
+            "limit": null,
+            "unit": null,
+            "value": 3
+          },
+          "port_name": {
+            "limit": null,
+            "unit": null,
+            "value": "msl_0"
+          },
+          "recommended_cell_m": {
+            "limit": null,
+            "unit": null,
+            "value": 6.35e-05
+          },
+          "recommended_normal_intervals": {
+            "limit": null,
+            "unit": null,
+            "value": 4
+          },
+          "substrate_height_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.000254
+          },
+          "trace_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.00024000000000000003
+          }
+        }
       },
       {
         "code": "msl_port_geometry",
@@ -158,7 +318,132 @@
           254.0
         ],
         "severity": "warning",
-        "source": "_check_msl_port_geometry"
+        "source": "_check_msl_port_geometry",
+        "subject_names": {
+          "msl_port[0]": "msl_0"
+        },
+        "values": {
+          "coarser_cell_m": {
+            "limit": null,
+            "unit": null,
+            "value": 8.466666666666666e-05
+          },
+          "coarser_intervals": {
+            "limit": null,
+            "unit": null,
+            "value": 3
+          },
+          "conductor_gap_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.00024000000000000003
+          },
+          "danger_fraction_hi": {
+            "limit": null,
+            "unit": null,
+            "value": 0.4
+          },
+          "danger_fraction_lo": {
+            "limit": null,
+            "unit": null,
+            "value": 0.1
+          },
+          "declared_ground_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.0
+          },
+          "declared_trace_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.000254
+          },
+          "finer_cell_m": {
+            "limit": null,
+            "unit": null,
+            "value": 6.35e-05
+          },
+          "finer_intervals": {
+            "limit": null,
+            "unit": null,
+            "value": 4
+          },
+          "ground_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.0
+          },
+          "historical_dx_hi_m": {
+            "limit": null,
+            "unit": null,
+            "value": 8.2e-05
+          },
+          "historical_dx_lo_m": {
+            "limit": null,
+            "unit": null,
+            "value": 7.5e-05
+          },
+          "historical_power_limit": {
+            "limit": null,
+            "unit": null,
+            "value": 1
+          },
+          "historical_substrate_height_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.000254
+          },
+          "interface_cell_m": {
+            "limit": null,
+            "unit": null,
+            "value": 7.999999999999999e-05
+          },
+          "interface_fraction": {
+            "limit": null,
+            "unit": null,
+            "value": 0.17499999999999952
+          },
+          "material_extent_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.00024000000000000003
+          },
+          "material_slots": {
+            "limit": null,
+            "unit": null,
+            "value": 3
+          },
+          "normal_axis": {
+            "limit": null,
+            "unit": null,
+            "value": "z"
+          },
+          "normal_intervals": {
+            "limit": null,
+            "unit": null,
+            "value": 3
+          },
+          "pec_library_eps_r": {
+            "limit": null,
+            "unit": null,
+            "value": 1.0
+          },
+          "port_name": {
+            "limit": null,
+            "unit": null,
+            "value": "msl_0"
+          },
+          "substrate_height_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.000254
+          },
+          "trace_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.00024000000000000003
+          }
+        }
       },
       {
         "code": "absorber_low_frequency",
@@ -173,7 +458,9 @@
           1.5
         ],
         "severity": "warning",
-        "source": "_validate_cfg_absorber_band"
+        "source": "_validate_cfg_absorber_band",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "line_beside_thin_absorber",
@@ -209,7 +496,11 @@
           3.0
         ],
         "severity": "warning",
-        "source": "preflight_line_side_absorber"
+        "source": "preflight_line_side_absorber",
+        "subject_names": {
+          "msl_port[0]": "msl_0"
+        },
+        "values": {}
       },
       {
         "code": "realization",
@@ -242,7 +533,9 @@
           -7e-06
         ],
         "severity": "warning",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -275,7 +568,9 @@
           -1.4e-05
         ],
         "severity": "warning",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -287,7 +582,9 @@
           3.7037037037
         ],
         "severity": "info",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

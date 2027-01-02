@@ -142,7 +142,10 @@ def with_empty_pieces(line, least):
 
 
 def picked(tree, shape, index):
-    """The samples at ``index`` of every array that ends in the sample axes; anything else as it is."""
+    """The samples at ``index`` of every array that ends in the sample axes; anything else as it is.
+
+    They stay contiguous along the samples, so that NumPy adds the pieces of a line one after another, as on the grid.
+    """
     if isinstance(tree, dict):
         return {key: picked(value, shape, index) for key, value in tree.items()}
     if isinstance(tree, (tuple, list)):
@@ -150,7 +153,20 @@ def picked(tree, shape, index):
         return type(tree)(*parts) if hasattr(tree, "_fields") else type(tree)(parts)
     if np.ndim(tree) < len(shape):
         return tree
-    return np.broadcast_to(tree, np.shape(tree)[:-len(shape)] + shape)[(..., *index)]
+    return np.ascontiguousarray(np.broadcast_to(tree, np.shape(tree)[:-len(shape)] + shape)[(..., *index)])
+
+
+def at_marked(law, geometry, mask, shape):
+    """A law of independent samples where ``mask`` holds, and zero elsewhere, in host float64.
+
+    A single sample goes through the law twice: NumPy would add its pieces in another order than those of several.
+    """
+    result = np.zeros(shape)
+    index = np.nonzero(np.broadcast_to(mask, shape))
+    if index[0].size:
+        index = tuple(np.resize(i, max(i.size, 2)) for i in index)
+        result[index] = law(*picked(geometry, shape, index))
+    return result
 
 
 def sampled_tangent(law, geometry, primals, tangents, old, mask):
@@ -229,11 +245,16 @@ def midpoint_value(xp, surface, eps, pieces, *, axis):
     ``surface`` holds the support along the normal, the fill, the normal and the shares at an isolated box's corner.
     """
     support, f, normal, corner = surface
+    from rfx.geometry._smoothing_cells import _component
+    mapped = isinstance(axis, jax.core.Tracer)
     content, series = _support_content(
         xp, pieces, pieces.face, support.outer, own=pieces.own, mixture=(f, eps, axis))
-    smooth = _kottke_tensor_eps(f, eps, content.eps, *normal,
-                                outside_content=content, xp=xp)[axis]
-    if axis in series:
+    smooth = _component(_kottke_tensor_eps(f, eps, content.eps, *normal,
+                                           outside_content=content, xp=xp), axis)
+    if mapped:
+        for a, (hit, inv) in series.items():
+            smooth = xp.where(hit & (axis == a), 1 / inv, smooth)
+    elif axis in series:
         hit, inv = series[axis]
         smooth = xp.where(hit, 1 / inv, smooth)
     if corner is not None:
@@ -263,7 +284,7 @@ class MidpointEdges:
         for sigma, table in zip(self.changes, self.directions):
             sigma[comp] = self.xp.where(mask, table[medium], sigma[comp])
 
-    def cut(self, comp, medium, pieces, bnd, inside, surface, cells, touched=None):
+    def cut(self, comp, medium, pieces, bnd, inside, surface, cells, touched=None, *, component):
         """The declared medium in bulk, the midpoint rule on cut edges, ``cells`` where a face cuts beside the line.
 
         The midpoint rule reads the bulk content along the normal, so the smallest share takes away what the bodies
@@ -271,7 +292,7 @@ class MidpointEdges:
         what the share adds to the bulk content is painted.
         """
         xp, media, eps_r = self.xp, self.media, self.permittivity(medium)
-        midpoint = partial(midpoint_value, axis=("ex", "ey", "ez").index(comp))
+        midpoint = partial(midpoint_value, axis=component)
 
         def value(of, geometry, table):
             plane, line = geometry
@@ -296,7 +317,19 @@ class MidpointEdges:
             sigma[comp] = xp.where(inside, table[medium], sigma[comp])
             if cells is not None:
                 sigma[comp] = cells.tangent(n, sigma[comp])
-        smooth = painted(self.eps[comp], midpoint(xp, surface, eps_r, pieces if media is None else decode(pieces, media.eps)))
+        if isinstance(component, jax.core.Tracer):
+            from rfx.geometry._smoothing_fold import _midpoint
+            smooth = _midpoint(surface, eps_r, pieces, component)
+        else:
+            line = pieces if media is None else decode(pieces, media.eps)
+
+            def smoothed(plane, line):
+                return midpoint(xp, plane, eps_r, line)
+            if xp is np:
+                smooth = at_marked(smoothed, (surface, line._replace(bodies=())), bnd, np.shape(self.eps[comp]))
+            else:
+                smooth = smoothed(surface, line)
+        smooth = painted(self.eps[comp], smooth)
         self.eps[comp] = xp.where(inside, eps_r, xp.where(bnd, smooth, self.eps[comp]))
         if cells is not None:
             self.eps[comp] = cells.edge(self.eps[comp])

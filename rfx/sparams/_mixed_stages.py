@@ -17,6 +17,10 @@ def _validate_mixed_family(
             "registration (for a pure lumped/wire multiport use the "
             "production scan driver / extract_s_matrix)."
         ), _diagnostics)
+    if any(pe.mode == "eigenmode" for pe in self._msl_ports):
+        raise diagnostic_refusal(RfxUnsupported(
+            "compute_mixed_s_matrix() does not support mode='eigenmode'. Use mode='laplace' "
+            "or compute_msl_s_matrix() with microstrip ports only."), _diagnostics)
     lw_entries = [pe for pe in self._ports if pe.is_port]
     if not lw_entries:
         raise diagnostic_refusal(RfxRefusal(
@@ -185,7 +189,7 @@ def _prepare_mixed_indices(
     for mp in msl_ports:
         span = msl_cross_section_span(grid, mp, require_contiguous_width=True)
         port_idx_meta.append(dict(
-            i_feed=span["i_feed"], i_board=span["i_board"], j_lo=span["w_lo"], j_hi=span["w_hi"],
+            span=span, i_feed=span["i_feed"], i_board=span["i_board"], j_lo=span["w_lo"], j_hi=span["w_hi"],
             k_lo=span["n_lo"], k_hi=span["n_hi"],
             j_centre=span["w_centre"], j_substrate=span["w_substrate"], k_top=span["n_hi"], half=span["half"],
         ))
@@ -404,27 +408,36 @@ def _prepare_mixed_drive(
         ))
         names.append(nm)
 
-    variant._time_recorded_dft_planes = (
-        {name + f"_ez{q}" for p, name in enumerate(names) for q in range(len(probe_xs[p]))}
-        | {name for pairs in h_names for pair in pairs for name in pair}
-    )
     return variant, names, h_names
+
+
+def _mixed_line_owners(entries, freqs_arr, grid, h_stencils, port_idx_meta, probe_xs, trace_k_per_port):
+    """The voltage ladder and the loop current of each microstrip port, on the planes the drive registers."""
+    from rfx._internal._grid_metric import plane_index
+    from rfx.measurement.ports import msl_owner
+    return tuple(msl_owner(
+        grid, port_id=p, direction=pe.direction, span=port_idx_meta[p]["span"],
+        voltage_indices=[plane_index(grid, 0, float(x), "ez") for x in probe_xs[p]],
+        trace_planes=trace_k_per_port[p], h_stencil=h_stencils[p], frequencies=freqs_arr,
+    ) for p, pe in enumerate(entries))
 
 
 def _run_mixed_drive(
     _diagnostics, _mx_pec_sheets, _mx_pec_wires, box_lw, debye_spec, flux_faces_lw, flux_names_msl,
     freqs_arr, grid, i_lw, lorentz_spec, magnitude_channel, materials, merge_diagnostics,
     n_freqs_used, n_lw, n_steps, pec_mask, plane_msl, run_idx,
-    v_lw, variant, wire_mode,
+    v_lw, variant, wire_mode, reader, line_owners,
 ):
     """``v_lw`` is the voltage over the port's whole gap: wire accumulator slot 3, lumped slot 0."""
-    raw = variant._forward_from_materials(
-        grid, materials, debye_spec, lorentz_spec,
+    from functools import partial
+    raw = reader.drive(
+        variant, partial(variant._forward_from_materials, grid, materials, debye_spec, lorentz_spec), freqs_arr,
         n_steps=n_steps, checkpoint=False, pec_mask=pec_mask,
         pec_sheets=tuple(_mx_pec_sheets),
         pec_wires=tuple(_mx_pec_wires),
         port_s11_freqs=freqs_arr,
         _return_raw_port_sparams=True,
+        _calculator_owners=line_owners,
     )
     _diagnostics = merge_diagnostics(_diagnostics, raw.get("diagnostics", ()))
     accs = raw["wire"] if wire_mode else raw["lumped"]
@@ -468,6 +481,32 @@ def _run_mixed_drive(
     return _diagnostics, raw, planes, v_lw, i_lw, box_lw, plane_msl
 
 
+def _mode_voltage_current(mode, entries):
+    """The line modes at the declared feed planes as the voltage and current that the S assembly takes."""
+    references = [float(pe.impedance) for pe in entries]
+    root = np.sqrt(references)[None, :, None]
+    into, out = (np.asarray(wave, dtype=np.complex128) for wave in (mode.incident, mode.reflected))
+    return (into + out) * root, (into - out) / root, references
+
+
+def _loss_before_probe(mode, by_mode, weights, drive_plan):
+    """Net power into the structure at each feed plane less that at its first probe, ``[drive, line, freq]``.
+
+    A lossy line takes this power between the two planes. The flux is measured
+    at the probe and S is given at the feed. ``weights`` sum the microstrip
+    drives as in :func:`_single_line_powers`.
+    """
+    from rfx.measurement.sparam_assembly import _msl_drive_runs
+    waves = [np.array(wave, dtype=np.complex128) for wave in (
+        mode.incident, mode.reflected, mode.probe_incident, mode.probe_reflected)]
+    if weights is not None:
+        runs = _msl_drive_runs(drive_plan)
+        for wave in waves:
+            wave[runs] = np.einsum('dlf,dpf->lpf', weights, wave[runs])
+    into, back, probe_into, probe_back = (np.abs(wave)**2 for wave in waves)
+    return np.where(by_mode, into - back - probe_into + probe_back, 0.)
+
+
 def _lumped_edge_voltages(raw, lw_edges, freqs_arr):
     """Voltage phasors of each lumped or wire port's live edges in one drive, per port ``(freq, edge)``."""
     from rfx.measurement.port_power import edge_voltages
@@ -504,9 +543,8 @@ def _single_line_powers(flux_runs, edge_runs, weights, plane_msl, flux_names_msl
 
 
 def _score_mixed_record(
-    _witness_base, _witness_total, dy_arr, dz_arr, freqs_arr, grid, h_names,
-    h_stencils, is_tracer, msl_ports, names, port_idx_meta, probe_xs,
-    raw, run_idx, self, settling_db_runs, settling_details, trace_k_per_port, variant,
+    _witness_base, _witness_total, freqs_arr, grid, is_tracer,
+    raw, run_idx, self, settling_db_runs, settling_details, variant,
 ):
     _ts = raw.get("time_series")
     if _ts is not None and not is_tracer(_ts):
@@ -522,26 +560,19 @@ def _score_mixed_record(
                 records=variant._probes[_witness_base:_witness_base + _witness_total],
                 grid=grid, sim=variant)
             from rfx.measurement.port_time import recorded_values
-            from rfx.sparams._tail_witness import msl_time_channels
-            from rfx.measurement.cut_fields import edge_voltage_records
-            _plane_records = edge_voltage_records(raw.get("dft_time_records") or {}, raw.get("dft_planes"))
-            _channels = msl_time_channels(
-                _plane_records,
-                [[name + f"_ez{q}" for q in range(len(probe_xs[p]))]
-                 for p, name in enumerate(names)],
-                h_names, h_stencils,
-                [{**meta, "dy_arr": dy_arr} for meta in port_idx_meta],
-                trace_k_per_port, dz_arr, [port.direction for port in msl_ports],
-            ) if _plane_records else []
+            _records = raw.get("sparam_time_records") or ()
+            _lines = [record for record in _records if record.kind == "msl"]
+            _ports = [record for record in _records if record.kind != "msl"]
+            _channels = [(f"msl{p}/V_I", np.asarray(recorded_values(record.samples), dtype=np.complex128))
+                         for p, record in enumerate(_lines)]
             _channels.extend((f"{record.id}/{channel}", recorded_values(record[channel]))
-                             for record in raw.get("sparam_time_records") or ()
-                             for channel in record.channels)
+                             for record in _ports for channel in record.channels)
             _channels.extend((f"probe{i}", _ts_np[:, i])
                              for i in range(_ts_np.shape[1]))
             from rfx.sparams._settling_groups import msl_column_groups, port_column_groups
             _groups, _labels = msl_column_groups(_channels)
-            _port_groups, _ = port_column_groups(raw.get("sparam_time_records") or ())
-            for record in raw.get("sparam_time_records") or ():
+            _port_groups, _ = port_column_groups(_ports)
+            for record in _ports:
                 _groups.update((f"{record.id}/{channel}", key)
                                for channel, key in zip(record.channels, _port_groups[record.id]))
             _groups.update((f"probe{i}", "ez") for i in range(_ts_np.shape[1]))

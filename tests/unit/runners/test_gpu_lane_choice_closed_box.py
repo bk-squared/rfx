@@ -18,28 +18,16 @@ def _closed_box():
 
 
 def test_gpu_query_closed_box_keeps_standard_lane_and_cpu_bits(monkeypatch):
-    import rfx.stepping.uniform as stepping_uniform
-
     with jax.default_device(jax.devices("cpu")[0]):
         assert not backend_class().accelerator
         plain = _closed_box().run(n_steps=40, compute_s_params=False,
                                   skip_preflight=True)
-        trace_calls = 0
-        original = stepping_uniform.update_he_fast
-
-        def counted(*args, **kwargs):
-            nonlocal trace_calls
-            trace_calls += 1
-            return original(*args, **kwargs)
-
         with monkeypatch.context() as forced:
             forced.setattr(jax, "default_backend", lambda: "gpu")
-            forced.setattr(stepping_uniform, "update_he_fast", counted)
             assert backend_class().accelerator
             accelerated = _closed_box().run(n_steps=40, compute_s_params=False,
                                             skip_preflight=True)
             jax.block_until_ready(accelerated.time_series)
-        assert trace_calls == 0, "accelerator query reached update_he_fast"
 
     for component in ("ex", "ey", "ez", "hx", "hy", "hz"):
         expected = np.asarray(getattr(plain.state, component))

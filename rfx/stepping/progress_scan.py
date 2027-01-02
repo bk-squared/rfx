@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from rfx._host_limits import check_map_count
 from rfx.stepping.progress import ProgressReporter, check_not_traced, concat_chunks, validate_report_every
+from rfx.stepping.scan import step_scan
 
 
 def scan_with_progress(
@@ -88,7 +89,7 @@ def scan_with_progress(
 
     if chunk_scan is None:
         def chunk_scan(carry, xs_chunk, lo):
-            return jax.lax.scan(body, carry, xs_chunk)
+            return step_scan(body, carry, xs_chunk)
 
     n_steps = int(n_steps)
     if n_steps <= 0:

@@ -38,7 +38,9 @@
           -90.0
         ],
         "severity": "error",
-        "source": "_validate_cfg_record_vs_far_boundary"
+        "source": "_validate_cfg_record_vs_far_boundary",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "record_shorter_than_far_boundary_round_trip",
@@ -71,7 +73,9 @@
           -90.0
         ],
         "severity": "error",
-        "source": "_validate_cfg_record_vs_far_boundary"
+        "source": "_validate_cfg_record_vs_far_boundary",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "layout_measured_from_band_low_edge",
@@ -92,7 +96,9 @@
           3.0
         ],
         "severity": "info",
-        "source": "_validate_cfg_layout_from_band_low_edge"
+        "source": "_validate_cfg_layout_from_band_low_edge",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "layout_measured_from_band_low_edge",
@@ -113,7 +119,9 @@
           3.0
         ],
         "severity": "info",
-        "source": "_validate_cfg_layout_from_band_low_edge"
+        "source": "_validate_cfg_layout_from_band_low_edge",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 2,

@@ -240,3 +240,14 @@ def test_lorentz_poles_stay_scoped_to_their_material():
         assert float(c[1][ia]) == 0.0
         assert float(c[0][ib]) == 0.0
         assert float(c[1][ib]) > 0.0
+
+
+def test_a_direct_call_returns_whole_grid_coefficients():
+    shape = (12, 8, 8)
+    mask = jnp.zeros(shape, dtype=bool).at[6:9, 2:5, 2:5].set(True)
+    coeffs, _ = init_lorentz([lorentz_pole(2.0, 2 * np.pi * 4e9, 1e9)], init_materials(shape), 1e-12,
+                             mask=mask, high_wall=(False, False, False))
+    assert coeffs.damping.shape == coeffs.restoring.shape == (1, *shape)
+    assert all(c.shape == (1, *shape) for c in coeffs.c)
+    assert float(coeffs.c[2][0, 1, 1, 1]) == 0.0
+    assert float(coeffs.c[2][0, 7, 3, 3]) > 0.0

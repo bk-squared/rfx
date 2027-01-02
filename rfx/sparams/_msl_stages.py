@@ -36,17 +36,6 @@ def _validate_msl_family(
         or self._dx_profile is not None
         or self._dy_profile is not None
     )
-    if is_nonuniform and any(
-        getattr(pe, "mode", "laplace") == "eigenmode"
-        for pe in self._msl_ports
-    ):
-        raise diagnostic_refusal(RfxUnsupported(
-            "compute_msl_s_matrix() on a non-uniform mesh supports "
-            "mode='laplace'/'uniform' (Ez static-Laplace feed) only; the "
-            "eigenmode J+M launch needs the magnetic-source channel that "
-            "the non-uniform runner does not carry. Use mode='laplace' "
-            "(the add_msl_port default) on the graded-mesh lane."
-        ), _diagnostics)
     if self._refinement is not None:
         raise diagnostic_refusal(RfxUnsupported(
             "compute_msl_s_matrix() is not supported with SBP-SAT "
@@ -541,7 +530,7 @@ def _check_msl_extraction(
                 "check current sign/scale, mode validity, settling and drive conditioning"
             )
             msg = (
-                f"compute_msl_s_matrix: V·I-split |S11| = "
+                f"compute_msl_s_matrix: |S11| = "
                 f"{s11_max:.3f} > 1 for MSL port {pe.name!r} at "
                 f"f = {freqs_arr[k_s] / 1e9:.4f} GHz — non-physical "
                 f"for a passive structure. {cause}; the extracted "
@@ -574,7 +563,7 @@ def _check_msl_extraction(
                 _clearance_clause = (
                     " This port's probe clearance could not be "
                     "evaluated"
-                    + (f" ({_cl.note})" if getattr(_cl, "note", None)
+                    + (f" ({_cl.note})" if _cl is not None and getattr(_cl, "note", None)
                        else "")
                     + ", so probe-clearance corruption cannot be ruled "
                     "out as a cause; read probe_clearance and "
@@ -592,8 +581,7 @@ def _check_msl_extraction(
                 "sim.fidelity_report()) differs from the "
                 "declared one — not necessarily an extraction "
                 "fault. Fitted Z0/beta are not used in "
-                "S11/S21, which use measured V/I and the analytic "
-                "Z0 anchor; this does not certify those inputs."
+                "S11/S21. Check wave_reader for the extraction used."
                 + _clearance_clause +
                 " Check settling_db, probe_clearance, beta_railed and "
                 "observation-plane sensitivity before interpreting S.", AccuracyWarning,
@@ -620,6 +608,7 @@ def _dump_msl_record(
         metadata = {
             "schema": "rfx.msl_nprobe_dump",
             "schema_version": 5,
+            "wave_reader": "voltage_current",
             "s_wave_convention": "power",
             "wave_definition": "a=(V+R*I)/(2*sqrt(R)); b=(V-R*I)/(2*sqrt(R))",
             "solver_wave_common_scale": "sqrt(reference_impedances[0]); cancels from S and cond(A)",
@@ -633,12 +622,9 @@ def _dump_msl_record(
             "production_smatrix_stage": (
                 "PRE-passivity-projection raw extraction referred to "
                 "the declared feed planes, at the line references "
-                "s_reference_impedances_ohm; MSLSMatrixResult.S (and "
-                "S_raw when enforce_passivity=True clipped something) "
-                "is this matrix referred to "
-                "declared_reference_impedances_ohm by "
-                "renormalize_power_waves (#2014), and is this matrix "
-                "itself where the two lists are equal. raw_v/raw_i1 stay at the probe "
+                "s_reference_impedances_ohm. This is the V/I diagnostic. "
+                "A mode_overlap result needs the full transverse fields. "
+                "raw_v/raw_i1 stay at the probe "
                 "planes; undo the shift with "
                 "feed_plane_shift before comparing to a probe-0 replay"
             ),

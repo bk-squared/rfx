@@ -887,7 +887,7 @@ def test_cut_drives_without_sources_keeps_rank_shards(n_devices):
     grid, n_steps = scene.grid, 3
     mesh = Mesh(np.asarray(jax.devices('cpu')[:n_devices]), ('x',))
     layout = Slab(grid.nx, n_devices)
-    material = stage_forward_materials(_cells(scene).materials, layout, mesh, uniform=True)
+    material = stage_forward_materials(_cells(scene).materials, layout, mesh)
     setup = build_setup(grid, material, layout, mesh, n_steps, [], [ProbeSpec(4, 2, 2, 'ez')],
                         measurement=stated_plan(grid, [ProbeSpec(4, 2, 2, 'ez')], n_steps=n_steps),
                         pec_mask=stage_pec(None, (), (), grid, layout, mesh))

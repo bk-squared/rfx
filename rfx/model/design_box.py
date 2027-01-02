@@ -7,6 +7,7 @@ from typing import Any, NamedTuple, TYPE_CHECKING
 import jax.numpy as jnp
 
 from rfx.core.yee import lumped_components
+from rfx.errors import DesignBoxRefusal
 
 if TYPE_CHECKING:
     from rfx._internal._uniform_specs import DesignBoxSpec
@@ -216,7 +217,7 @@ def _resolve_design_box(
     if bloch is not None:
         unsupported.append("oblique-periodic Bloch path")
     if unsupported:
-        raise NotImplementedError(
+        raise DesignBoxRefusal(
             "the design-box permittivity rebuilds only the plain "
             "lossy Yee E update inside its box, so every path that computes "
             "E some other way is rejected rather than silently ignored. "
@@ -235,7 +236,7 @@ def _resolve_design_box(
         _lo, _hi = bounds[2 * _axis], bounds[2 * _axis + 1]
         _n = grid.shape[_axis]
         if _lo == 0 or _hi == _n:
-            raise NotImplementedError(
+            raise DesignBoxRefusal(
                 f"a design box flush against a PERIODIC {_name} face "
                 f"is not supported: cells [{_lo}, {_hi}) on a {_n}-cell "
                 f"periodic axis. An E component takes the mean of its four "
@@ -260,7 +261,7 @@ def _resolve_design_box(
             hi = _write_bounds[2 * axis + 1]
             n = grid.shape[axis]
             if lo < pad_lo or hi > n - pad_hi:
-                raise ValueError(
+                raise DesignBoxRefusal(
                     f"design box cells [{bounds[2 * axis]}, "
                     f"{bounds[2 * axis + 1]}) on axis {name} reach "
                     f"into the CPML absorber ({pad_lo} layer(s) at {name}_lo "
@@ -312,7 +313,7 @@ def _resolve_design_box(
                        f"cannot.")
             else:
                 how += "."
-            raise ValueError(
+            raise DesignBoxRefusal(
                 f"the design box {bounds} holds {kind} cell(s) {hits}. "
                 f"That cell's drive/load coefficient is built from the "
                 f"background permittivity before the time loop starts, so "
@@ -353,7 +354,7 @@ def _resolve_design_box(
         for mask in (sheet_impedance.mask_ex, sheet_impedance.mask_ey,
                      sheet_impedance.mask_ez):
             if mask is not None and bool(jnp.any(jnp.asarray(mask)[w_sl])):
-                raise ValueError(
+                raise DesignBoxRefusal(
                     f"a surface_impedance_f0 sheet has loaded edges "
                     f"inside the design box {bounds}. The sheet operator "
                     f"REPLACES the E update at those edges with coefficients "

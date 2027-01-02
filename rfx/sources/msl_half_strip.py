@@ -10,8 +10,12 @@ if TYPE_CHECKING:
     from rfx.sources.msl_port import MSLPort
 
 
-def msl_half_strip(grid, port: MSLPort) -> str | None:
+def msl_half_strip(grid, port: MSLPort, *, axes=None) -> str | None:
     """End (``"lo"``/``"hi"``) of the width axis whose PMC face halves the strip.
+
+    A centre drawn on the declared high face lies on the realized wall,
+    whichever of the two is farther out. A centre a full cell inside stays
+    inside.
 
     A port centred on a magnetic wall is declared as in the whole model: its
     width and impedance are those of the whole strip, and the wall supplies
@@ -29,19 +33,35 @@ def msl_half_strip(grid, port: MSLPort) -> str | None:
     ends = [end for end in ("lo", "hi") if f"{width}_{end}" in faces]
     if not ends:
         return None
-    nodes = _msl_grid_geometry(grid)[0][iw]
+    from rfx._internal._grid_metric import node_tie_tol
+    from rfx.geometry.coverage import end_at_the_wall
+    from rfx.geometry.rasterize_grid import volume_domain_faces
+
+    if axes is None:
+        axes = _msl_grid_geometry(grid)[0]
+    nodes = axes[iw]
+    domain_faces = volume_domain_faces(grid, axes)
+    high = domain_faces[iw] if domain_faces is not None else None
+    domain = getattr(grid, "domain", None)
+    declared = high[0] if high is not None else None if domain is None else domain[iw]
     centre = 0.5 * (port.y_lo + port.y_hi)
     half = None
     for end in ends:
         wall, inner = (nodes[0], nodes[1]) if end == "lo" else (nodes[-1], nodes[-2])
         cell = abs(float(inner - wall))
-        gap = port.y_lo - wall if end == "lo" else wall - port.y_hi
-        if gap >= 0.5 * cell:
-            continue
-        domain = getattr(grid, "domain", None)
-        planes = [float(wall)] + ([float(domain[iw])] if end == "hi" and domain is not None else [])
-        if min(abs(centre - plane) for plane in planes) <= 1e-6 * cell:
+        plane = centre
+        edge = port.y_hi
+        if end == "hi" and declared is not None:
+            if (centre > inner + node_tie_tol(inner, cell)
+                    and abs(centre - declared) <= node_tie_tol(declared, cell)):
+                plane = float(wall)
+            if high is not None:
+                edge = float(end_at_the_wall(port.y_lo, edge, high, abs(high[1] - high[0])))
+        if abs(plane - wall) <= 1e-6 * cell:
             half = end
+            continue
+        gap = port.y_lo - wall if end == "lo" else wall - edge
+        if gap >= 0.5 * cell:
             continue
         raise RfxUnsupported(
             f"MSL port at {width} = {centre * 1e3:.6g} mm, width {(port.y_hi - port.y_lo) * 1e3:.6g} mm, "
@@ -54,11 +74,20 @@ def msl_half_strip(grid, port: MSLPort) -> str | None:
 
 def msl_solved_width(grid, port: MSLPort) -> tuple[float, float]:
     """The part of the strip's width that lies in the domain."""
-    half = msl_half_strip(grid, port)
-    if half is None:
+    from rfx.sources.msl_port import _msl_grid_geometry, msl_axis_roles
+
+    if not getattr(grid, "pmc_faces", None):
         return port.y_lo, port.y_hi
-    centre = 0.5 * (port.y_lo + port.y_hi)
-    return (centre, port.y_hi) if half == "lo" else (port.y_lo, centre)
+    width = msl_axis_roles(port.direction)[1]
+    axes = _msl_grid_geometry(grid)[0]
+    half = msl_half_strip(grid, port, axes=axes)
+    return solved_width_bounds(port, axes["xyz".index(width)], half)
+
+
+def solved_width_bounds(port, nodes, half):
+    """Clip the physical strip at the node which supplies its magnetic image."""
+    return (nodes[0] if half == "lo" else port.y_lo,
+            nodes[-1] if half == "hi" else port.y_hi)
 
 
 def msl_node_widths(widths, lo: int, hi: int, half: str | None = None) -> np.ndarray:

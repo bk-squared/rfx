@@ -52,8 +52,6 @@ the same; the code that records them is not yet shared.
 
 Paths the figure leaves out:
 
-- A graded mesh on several devices with PMC faces runs its own slab loop
-  instead of the shared step.
 - Subgridding (`add_refinement` on a uniform mesh) is outside the 2.0 supported
   scope and is refused by default; it has its own step loop. See
   [solver paths](/rfx/support/#solver-paths).

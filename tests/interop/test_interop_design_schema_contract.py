@@ -222,7 +222,7 @@ def test_material_payload_shape_is_pinned(schema):
         "eps_r", "sigma", "mu_r", "chi3", "debye_poles", "lorentz_poles"}
 
     live = {f.name for f in __import__("dataclasses").fields(MaterialSpec)}
-    assert set(payload["required"]) == live, (
+    assert set(payload["required"]) | {"chi3_zero_given"} == set(payload["properties"]) == live, (
         "MaterialSpec and the published schema disagree"
     )
 

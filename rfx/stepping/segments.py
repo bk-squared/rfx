@@ -4,29 +4,34 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Callable, NamedTuple
 
+from functools import partial
+
 import jax
 import jax.numpy as jnp
 
 from rfx._internal import _realized
 from rfx._internal._uniform_specs import (
     DesignBoxSpec, DesignOccupancySpec, ProbeSpec, SimResult, SnapshotSpec, SourceSpec,
-    _StepContext, _nearest_divisor,
+    _StepContext,
 )
 from rfx.boundaries.axes import resolve_cpml_axes
 from rfx.core.drives import StepDrives
+from rfx.core.jax_utils import eager_setup
 from rfx.core.yee import MaterialArrays
 from rfx.grid import Grid
 from rfx.measurement import init_uniform_records, uniform_records
-from rfx.measurement.accumulators import plane_result, plane_sums, flux_result
+from rfx.measurement.accumulators import plane_result, plane_sums, flux_result, stored
+from rfx.stepping.plane_blocks import plane_scan
 from rfx.measurement.coax_port import init_coax_records, coax_records
+from rfx.measurement.line_records import init_line_records, line_records
 from rfx.measurement.plane_records import init_plane_records
-from rfx.model.source_coefficients import drive_table
+from rfx.model.source_coefficients import shared_drive_table
 from rfx.model.waveguide_aperture import validate_uniform_waveguide_ports
 from rfx.measurement.cut_fields import stored_sources
 from rfx.snapshots import admit_uniform_snapshot, plan_snapshot_pieces, snapshot_axes, snapshot_extractor
 
-from .remat import active_levels, checkpoint_lengths, segmented_scan
-from .scan import recorded_scan
+from .remat import active_levels, checkpoint_lengths, segment_length, segmented_scan
+from .scan import recorded_scan, split_steps, step_scan
 
 if TYPE_CHECKING:
     from numpy.typing import DTypeLike
@@ -224,6 +229,7 @@ def prepare_uniform(
     )
     carry_init = _setup.carry_init
     init_coax_records(carry_init, measurement, n_steps)
+    init_line_records(carry_init, measurement, n_steps)
     init_plane_records(carry_init, dft_planes, record_dft, n_steps)
     init_uniform_records(carry_init, n_steps, wire_port_sparams, lumped_port_sparams, wire_refplane_sparams, field_dtype, port_record_specs)
     dt = _setup.dt
@@ -241,8 +247,6 @@ def prepare_uniform(
     use_waveguide_ports = len(waveguide_ports) > 0
 
     _ctx = _setup.ctx_kwargs
-    use_fast_he = False
-    _fast_coeffs = None
 
     from rfx.stepping import vector_pad
     plan = vector_pad.uniform_plan(grid, _setup.periodic, unsupported=vector_pad.uniform_unsupported(
@@ -265,28 +269,24 @@ def prepare_uniform(
 
     if _realized.ACTIVE is not None:
         _realized.sources(grid, materials, sources, "uniform.sources")
-    src_waveforms = drive_table([s.waveform for s in sources], _setup.src_meta, n_steps,
+    src_waveforms, src_shared = shared_drive_table([s.waveform for s in sources], _setup.src_meta, n_steps,
         occupancy=pec_occupancy, periodic=periodic,
         sheet_edge_masks=_ctx["pec_static_edge_masks"],
         design=design_occupancy, shape=grid.shape,
         keep=_ctx["materials"].edge_keep, dtype=field_dtype or jnp.float32)
 
-    if mag_sources:
-        mag_src_waveforms = jnp.stack([s.waveform for s in mag_sources], axis=-1)
-    else:
-        mag_src_waveforms = jnp.zeros((n_steps, 0), dtype=jnp.promote_types(field_dtype or jnp.float32, jnp.float32))
+    mag_src_waveforms, mag_shared = shared_drive_table(
+        [s.waveform for s in mag_sources or ()], _setup.mag_src_meta, n_steps, dtype=field_dtype or jnp.float32)
 
     _step_ctx = _StepContext(
         port_record_specs=port_record_specs,
         **_setup.ctx_kwargs,
         drives=StepDrives(
-            drive_layout(_setup.src_meta, src_waveforms.dtype, carried=_setup.src_carried),
-            drive_layout(_setup.mag_src_meta, mag_src_waveforms.dtype)),
-        use_fast_he=use_fast_he,
+            drive_layout(_setup.src_meta, src_waveforms.dtype, carried=_setup.src_carried, shared=src_shared),
+            drive_layout(_setup.mag_src_meta, mag_src_waveforms.dtype, shared=mag_shared)),
         use_snapshot=snap_in_body,
         use_monitor=False,
         use_flux_window=True,
-        fast_coeffs=_fast_coeffs,
         flux_meta=flux_meta if use_flux_monitors else (),
         monitor_component="ez",
         mon_idx=None,
@@ -297,7 +297,21 @@ def prepare_uniform(
     options = {} if measurement is None else dict(measurement=measurement, dtype=carry_init["fdtd"].ex.dtype)
     if _step_ctx.use_debye or _step_ctx.use_lorentz:
         options["pole_states"] = carry_init
-    _core_step = make_core_step(_step_ctx, **options)
+    from rfx.stepping.loop_constants import default_gpu_gradient, gradient_operands
+    if default_gpu_gradient(checkpoint, _step_ctx, _step_ctx.materials, carry_init["fdtd"].ex.dtype):
+        from dataclasses import replace
+
+        from rfx.stepping.uniform_setup import core_step_invariants
+
+        invariants = core_step_invariants(_step_ctx, **options)
+        kernel = invariants["ctx"]
+        kernel, operands = gradient_operands(kernel, kernel.materials, invariants)
+        invariants["ctx"] = replace(kernel, materials=operands)
+        _core_step = make_core_step(_step_ctx, invariants=invariants)
+        checkpoint = False
+    else:
+        _core_step = make_core_step(_step_ctx, **options)
+        checkpoint = bool(checkpoint)
     from rfx.model.materials import kernel_context
     if gradient != "adjoint":
         _step_ctx = kernel_context(_step_ctx)
@@ -350,7 +364,7 @@ def prepare_uniform(
         m = snap_interval
 
         def block_body(c, block_xs):
-            c, (p,) = jax.lax.scan(body, c, block_xs)
+            c, (p,) = step_scan(body, c, block_xs)
             return c, (p, _take_snapshot(c["fdtd"]))
 
         def rec_body(c, x):
@@ -413,7 +427,7 @@ def prepare_uniform(
         _make_recorder = _make_full_recorder
 
     from rfx.measurement.cut_fields import CutReadout
-    xs = (jnp.arange(n_steps, dtype=jnp.int32), src_waveforms, mag_src_waveforms)
+    xs = (eager_setup(lambda xp: xp.arange(n_steps, dtype=jnp.int32)), src_waveforms, mag_src_waveforms)
     if energy_plan is not None:
         step_fn, xs = energy_plan.attach(step_fn, carry_init, xs, materials.components)
     return UniformLoop(
@@ -460,6 +474,9 @@ def scan_uniform(
             "a snapshot's frame axes and checkpoint_segments' segment lengths "
             "are fixed from n_steps before it.")
 
+    if (loop.checkpoint_every is not None or gradient == "adjoint" or checkpoint_segments is not None
+            or stop_fn is not None or report_every is not None or snap_by_block or late_snapshot):
+        carry_init = stored(carry_init)
     if loop.checkpoint_every is not None:
         return segmented_scan(step_fn, carry_init, xs, loop.checkpoint_every, scan=recorded_scan)
     if gradient == "adjoint":
@@ -501,7 +518,7 @@ def scan_uniform(
         elif report_every is None and (snap_by_block or late_snapshot):
             final_carry, outputs = _make_recorder(body)(carry_init, xs, 0)
         elif report_every is None:
-            final_carry, outputs = recorded_scan(body, carry_init, xs)
+            final_carry, outputs = plane_scan(body, carry_init, xs, _step_ctx.dft_meta, _step_ctx.dt, loop.trace_probes)
         else:
             final_carry, outputs = scan_with_progress(
                 body, carry_init, xs,
@@ -525,18 +542,8 @@ def scan_uniform(
             )
         if isinstance(checkpoint_segments, tuple):
             raise ValueError("uniform_loop checkpoint_segments must be an int. Use checkpoint_every for levels.")
-        K = int(checkpoint_segments)
-        if K < 1:
-            raise ValueError(
-                f"checkpoint_segments must be ≥ 1, got {checkpoint_segments}")
-        if n_steps % K != 0:
-            raise ValueError(
-                f"checkpoint_segments={K} does not divide n_steps={n_steps}; "
-                f"pick a divisor (e.g. K={_nearest_divisor(n_steps, K)} for "
-                f"≈ √n_steps memory). Padding is intentionally rejected "
-                f"because it would shift DFT accumulator integration windows."
-            )
-        s = n_steps // K
+        s = segment_length(n_steps, checkpoint_segments)
+        K = n_steps // s
         if snap_by_block and s % snap_interval != 0:
             raise ValueError(
                 f"snapshot interval={snap_interval} does not divide the "
@@ -553,7 +560,7 @@ def scan_uniform(
         def segment_body(carry, seg_xs):
             if snap_by_block:
                 return _record_segment(carry, seg_xs, 0)
-            new_carry, seg_outputs = jax.lax.scan(step_fn, carry, seg_xs)
+            new_carry, seg_outputs = step_scan(step_fn, carry, seg_xs)
             return new_carry, seg_outputs
 
         seg_body_ckpt = jax.checkpoint(segment_body, prevent_cse=False)
@@ -661,7 +668,8 @@ def assemble_uniform(
         wire_port_sparams=final_wire_sparams,
         lumped_port_sparams=final_lumped_sparams,
         coax_sparam_accs=final_carry.get("coax_sparam_accs"),
-        sparam_time_records=uniform_records(final_carry, _step_ctx, int(final_carry["fdtd"].step) if stop_fn is not None else None) + coax_records(final_carry, measurement, int(final_carry["fdtd"].step) if stop_fn is not None else None),
+        sparam_time_records=uniform_records(final_carry, _step_ctx, int(final_carry["fdtd"].step) if stop_fn is not None else None) + coax_records(final_carry, measurement, int(final_carry["fdtd"].step) if stop_fn is not None else None)
+        + line_records(final_carry, measurement, int(final_carry["fdtd"].step) if stop_fn is not None else None),
         dft_time_records=tuple(r[:int(final_carry["fdtd"].step)] if stop_fn is not None else r
                                 for r in plane_records if r is not None),
         snapshots=snapshots,
@@ -676,9 +684,10 @@ def assemble_uniform(
     )
 
 
-def _counted_step(template, body, full, x):
-    """Keep invariant coefficient arithmetic outside the single iteration."""
+def _counted_step(template, body, full, inputs):
+    """The step of a one-row ``inputs``, with invariant coefficient arithmetic outside the single iteration."""
     empty = jax.tree_util.tree_map(lambda a: jnp.zeros(a.shape[1:], a.dtype), template)
+    x = jax.tree_util.tree_map(lambda a: a[0], inputs)
 
     def once(args):
         remaining, carry, _ = args
@@ -699,7 +708,7 @@ def make_segment_scan(jaxpr, output_tree, template):
 
         body = jax.checkpoint(step) if checkpoint else step
         if jax.tree_util.tree_leaves(inputs)[0].shape[0] == 1:
-            return _counted_step(template, body, full, jax.tree_util.tree_map(lambda a: a[0], inputs))
+            return split_steps(partial(_counted_step, template), body, full, inputs)
         return recorded_scan(body, full, inputs)
 
     return jax.jit(scan, static_argnames=("checkpoint",))

@@ -164,17 +164,15 @@ def plot_geometry_2d_slice(
     fig, ax = plt.subplots(figsize=figsize)
     coords = _slice_coords(sim, grid)
     keep = [a for a in (0, 1, 2) if a != axis]
+    xe = _axis_edges(grid, keep[0], coords[keep[0]]) * 1e3
+    ye = _axis_edges(grid, keep[1], coords[keep[1]]) * 1e3
+    slc = slc[:xe.size - 1, :ye.size - 1]
+    cond2 = cond2[:xe.size - 1, :ye.size - 1]
     if nonuniform:
-        xe = _axis_edges(grid, keep[0], coords[keep[0]]) * 1e3
-        ye = _axis_edges(grid, keep[1], coords[keep[1]]) * 1e3
-        slc = slc[:xe.size - 1, :ye.size - 1]
-        cond2 = cond2[:xe.size - 1, :ye.size - 1]
         im = ax.pcolormesh(xe, ye, slc.T, cmap=cmap, shading="flat",
                            vmin=float(slc.min()), vmax=float(slc.max()))
     else:
-        dx_mm = float(grid.dx) * 1e3
-        x0, y0 = (float(coords[a][0]) * 1e3 for a in keep)
-        extent = [x0, x0 + slc.shape[0] * dx_mm, y0, y0 + slc.shape[1] * dx_mm]
+        extent = [xe[0], xe[-1], ye[0], ye[-1]]
         im = ax.imshow(slc.T, origin="lower", cmap=cmap, aspect="auto",
                        extent=extent, vmin=float(slc.min()), vmax=float(slc.max()))
     fig.colorbar(im, ax=ax, label="relative permittivity εᵣ")
@@ -1228,7 +1226,9 @@ def visualize_farfield_3d(result, sim=None, *, f_idx: int = 0,
 
     Requires ``result.ntff_data`` and ``result.ntff_box`` (add an NTFF
     box to the Simulation first). Legend-toggleable overlays for
-    geometry and CPML / NTFF boundaries.
+    geometry and CPML / NTFF boundaries. The default view samples the
+    upper hemisphere. The peak marker and dB scale refer to the supplied
+    angular samples. Pass a theta grid spanning 0 to pi for both hemispheres.
     """
     go = _plotly()
     if result.ntff_data is None or result.ntff_box is None:
@@ -1279,7 +1279,7 @@ def visualize_farfield_3d(result, sim=None, *, f_idx: int = 0,
     fig.add_trace(go.Surface(
         x=X, y=Y, z=Z, surfacecolor=mag_db,
         colorscale="Viridis", cmin=-30, cmax=0, opacity=opacity,
-        colorbar=dict(title="|E_far| (dB, norm)", x=1.05),
+        colorbar=dict(title="|E_far| (dB re sampled peak)", x=1.05),
         name=f"|E_far| @ {f_label}", showlegend=True,
     ))
 
@@ -1291,11 +1291,16 @@ def visualize_farfield_3d(result, sim=None, *, f_idx: int = 0,
         z=[cz, cz + scale_mm * 1.1 * np.cos(th_pk)],
         mode="lines+markers", line=dict(color="red", width=4),
         marker=dict(size=[3, 6], color="red"),
-        name=f"peak θ={np.degrees(th_pk):.0f}° φ={np.degrees(ph_pk):.0f}°",
+        name=f"Sampled peak θ={np.degrees(th_pk):.0f}° φ={np.degrees(ph_pk):.0f}°",
     ))
 
+    heading = title or f"Far-field lobe @ {f_label}"
+    if np.max(theta_grid) <= np.pi / 2:
+        heading += " (upper hemisphere)"
+    elif np.min(theta_grid) >= np.pi / 2:
+        heading += " (lower hemisphere)"
     fig.update_layout(
-        title=title or f"Far-field lobe @ {f_label}",
+        title=heading,
         legend=dict(x=0.01, y=0.99),
         scene=dict(
             xaxis=dict(title="x (mm)"), yaxis=dict(title="y (mm)"),

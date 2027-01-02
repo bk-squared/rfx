@@ -145,32 +145,3 @@ def test_float64_port_sampling(lane, source):
         result = sim.run(n_steps=12, compute_s_params=False, skip_preflight=True)
         jax.block_until_ready(result.time_series)
         assert 'port drive' in observed
-
-
-def test_uniform_eigenmode_time_grid():
-    """An empty edge set isolates time sampling from the spatial mode solve."""
-    from types import SimpleNamespace
-    from rfx.sources.msl_port import make_msl_port_sources_jm
-    previous = sys.getprofile()
-    observed = set()
-
-    def inspect(frame, event, arg):
-        if event == 'return' and frame.f_code is make_msl_port_sources_jm.__code__:
-            for name in ('times_e', 'times_h'):
-                value = frame.f_locals[name]
-                assert_field_time('MSL ' + name, value)
-                print(f'A4 measured MSL {name}: {value.dtype}')
-                observed.add(name)
-    try:
-        with jax.enable_x64(True), warnings.catch_warnings():
-            warnings.simplefilter('ignore', UserWarning)
-            sim = build(('_materials', 'eps'), 'run_uniform', precision='float64')
-            grid = sim._build_realized_grid()
-            em = SimpleNamespace(j_grid_lo=0, k_grid_lo=0, n_y_grid=1, n_z_grid=1, cell_indices=[])
-            port = SimpleNamespace(excitation=lambda t: jnp.cos(t * 2e10), direction='+x')
-            sys.setprofile(inspect)
-            make_msl_port_sources_jm(grid, port, n_steps=12, materials=None, eigenmode_data=em, dtype='float64')
-            assert observed == {'times_e', 'times_h'}
-    finally:
-        sys.setprofile(previous)
-        jax.clear_caches()

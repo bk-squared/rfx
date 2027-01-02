@@ -229,9 +229,10 @@ def test_add_msl_port_api():
         with pytest.raises(ValueError):
             sim.add_msl_port(position=(2e-3, 1.5e-3, 0.0), width=1e-3,
                              height=2.54e-4, direction=_d)
-    with pytest.raises(NotImplementedError, match="eigenmode"):
-        sim.add_msl_port(position=(2e-3, 1.5e-3, 0.0), width=1e-3,
-                         height=2.54e-4, direction="+y", mode="eigenmode")
+    sim.add_msl_port(position=(2e-3, 1.5e-3, 0.0), width=1e-3,
+                     height=2.54e-4, direction="+y", mode="eigenmode")
+    assert sim._msl_ports[-1].direction == "+y"
+    assert sim._msl_ports[-1].mode == "eigenmode"
     with pytest.raises(ValueError):
         sim.add_msl_port(position=(2e-3, 1.5e-3, 0.0),
                          width=-1e-3, height=2.54e-4)

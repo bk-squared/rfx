@@ -308,7 +308,7 @@ class PreflightWarning(RfxWarning):
         """Expose the same structured fields as a captured report finding."""
         return PreflightIssue(self.message, code=self.code, severity=self.severity,
                               loc=self.loc, source=self.source, scope=self.scope,
-                              subjects=self._subjects, region=self._region).to_dict()
+                              subjects=self._subjects, region=self._region, diagnostic=self.diagnostic).to_dict()
 
 
 class PreflightErrorWarning(PreflightWarning):
@@ -434,6 +434,8 @@ class PreflightIssue(str):
     :meth:`PreflightReport.to_json`.
     """
 
+    diagnostic: Diagnostic
+    _names: dict[str, str]
     scope: str
     _subjects: tuple[str, ...] | _Selection
     _region: dict | _Region | None
@@ -479,6 +481,7 @@ class PreflightIssue(str):
         obj.scope = scope
         obj._subjects = subjects
         obj._region = region
+        obj._names = {}
         return obj
 
     @property
@@ -491,6 +494,18 @@ class PreflightIssue(str):
         value = self._region
         return value.resolve() if value is not None and hasattr(value, "resolve") else value
 
+    @property
+    def values(self):
+        """Return named observations, display-independent units and comparison limits."""
+        return self.diagnostic.quantities()
+
+    @property
+    def subject_names(self):
+        """Map stable realization labels to names supplied on the declaration."""
+        if isinstance(self._subjects, _Selection):
+            return self._subjects.names()
+        return dict(self._names)
+
     def to_dict(self) -> dict[str, object]:
         """Return a stable, JSON-serializable record of this finding."""
         return {
@@ -501,6 +516,8 @@ class PreflightIssue(str):
             "source": self.source,
             "scope": self.scope,
             "subjects": self.subjects,
+            "subject_names": self.subject_names,
+            "values": self.values,
             "region": self.region,
         }
 
@@ -660,6 +677,8 @@ class PreflightReport(list):
                     "source": getattr(i, "source", None),
                     "scope": getattr(i, "scope", "model"),
                     "subjects": getattr(i, "subjects", ()),
+                    "subject_names": {},
+                    "values": {},
                     "region": getattr(i, "region", None),
                 }
                 for i in self

@@ -152,14 +152,6 @@ def test_wrapped_direct_constructor_legacy_cpml():
         np.testing.assert_array_equal(a, b)
 
 
-def test_wrapped_setup_refuses_magnetic_face():
-    from rfx.errors import RfxUnsupported
-    from rfx.stepping.slab_setup import build_setup
-
-    with pytest.raises(RfxUnsupported, match='PMC'):
-        build_setup(grid(pmc_faces={'x_lo'}), None, None, None, 1, (), ())
-
-
 def test_traced_profile_keeps_magnetic_face():
     def value(dz):
         g = make_nonuniform_grid((6*H, 6*H), dz, H, 0, pmc_faces={'x_lo'})

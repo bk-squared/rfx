@@ -191,9 +191,7 @@ def report_realized(scene, n_devices):
             "ladder": ladder,
             "sigma": _cells_report(port._drive_stamps, slab),
             "ez_clear_targets": _cells_report(span["cells"], slab),
-            "published_release_edges": _cells_report(
-                profile["cell_indices"] if profile is not None else span["cells"], slab
-            ),
+            "published_release_edges": feed,
         }
         actual = [c for c in span["cells"] if ez_pec[tuple(c)]]
         row["released_pec_edges"] = _cells_report(actual, slab)

@@ -8,11 +8,12 @@ from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Protocol, cast
 import jax
 import jax.numpy as jnp
 
+from rfx.measurement.port_registration import GRADED_PORT_SPECTRA
 from rfx.measurement.accumulators import plane_carry, flux_carry
 from rfx._internal import _realized
 from rfx._internal._axis_frame import Direction
 from rfx.boundaries.axes import resolve_cpml_axes
-from rfx.core.drives import drive_layout
+from rfx.core.drives import ScaledPulse, drive_layout
 from rfx.core.jax_utils import is_tracer
 from rfx.core.yee import FDTDState, MaterialArrays, init_state
 from rfx.measurement import (
@@ -22,7 +23,7 @@ from rfx.model import graded_conductor_masks, with_graded_edge_keep
 from rfx.model.occupancy import graded_edge_operands
 from rfx.model.graded_grid import NonUniformGrid
 from rfx.model.host_assembly import on_target_device
-from rfx.model.source_coefficients import drive_table
+from rfx.model.source_coefficients import shared_drive_table
 from rfx.model.terminal_readback import active_terminal_preparation
 from rfx.stepping.lumped import coupled_drive_columns, element_columns
 
@@ -91,15 +92,6 @@ def _waveguide_port_axis_metrics(grid, cfg):
     return float(cells[h_plane]), float(duals[e_plane])
 
 
-def _curl_h_nu(state, inv_dx, inv_dy, inv_dz, *, boundary=None, frame=None, owned=None,
-               wide_lorentz_drive=False):
-    """ADE adapter to the shared graded E-update curl (no dtype change)."""
-    from rfx.core.yee import curl_h_nu
-    return curl_h_nu(state.hx, state.hy, state.hz, inv_dx, inv_dy, inv_dz,
-                     boundary=boundary, frame=frame, owned=owned,
-                     wide_lorentz_drive=wide_lorentz_drive)
-
-
 def _polarization_relax(coeffs, p):
     """Keep a weak Debye decay at the precision of its graded update.
 
@@ -139,31 +131,22 @@ def _update_e_nu_dispersive(
     Parameters
     ----------
     e_old : (ex_old, ey_old, ez_old) tuple of arrays, optional
-        Explicit pre-step E snapshots to use as ``*_old`` in the ADE
-        polarisation update.  When ``None`` (single-device default), the
-        helper reads ``state.ex/ey/ez`` directly — these are the fields
-        from the start of the step in the single-device runner because
-        no E ghost exchange occurs before this call.
-
-        On the distributed NU path (V3 Phase 2D), the caller MUST pass
-        explicit snapshots taken BEFORE any ghost exchange so that the
-        polarisation update uses pre-exchange E values.  See the ADE
-        Ordering Contract documented in ``run_nonuniform_distributed``.
+        E before this step, for the polarisation update. ``None`` reads
+        ``state.ex/ey/ez``, which hold it on one device and on slabs.
     """
     from rfx.materials.debye import per_component
-    from rfx.stepping.pole_support import update_e_box_fields
+    from rfx.stepping.poles import update_e_poles
 
     wide_lorentz_drive = (
         lorentz is not None and debye is None and state.ez.dtype == jnp.float32
         and per_component(lorentz[0].c, "c")[2].dtype == jnp.float64
     )
-    curls = _curl_h_nu(
-        state, inv_dx, inv_dy, inv_dz, boundary=boundary, frame=frame, owned=owned,
-        wide_lorentz_drive=wide_lorentz_drive)
     if debye is not None and lorentz is None:
         coeffs, polarization = debye
         debye = (coeffs._replace(relax=_polarization_relax(coeffs, polarization.px)), polarization)
-    return update_e_box_fields(state, curls, dt, debye, lorentz, e_old=e_old, graded=True)
+    return update_e_poles(
+        state, dt, (inv_dx, inv_dy, inv_dz), debye=debye, lorentz=lorentz, e_old=e_old,
+        boundary=boundary, frame=frame, owned=owned, wide_lorentz_drive=wide_lorentz_drive)
 
 
 if TYPE_CHECKING:
@@ -217,6 +200,7 @@ class _NUScanSetup(NamedTuple):
     use_waveguide_ports: bool
     use_current_moments: bool = False
     current_moments: object = None
+    checkpoint: bool = False
 
     def with_arrays_moved(self, move):
         """This setup with the arrays the loop reads moved to its device."""
@@ -269,7 +253,7 @@ def _build_nu_scan(
     aniso_eps: tuple | None = None,
     sheet_impedance=None,
     design_box=None,
-    measurement=None, field_dtype=None,
+    measurement=None, field_dtype=None, checkpoint=False,
 ) -> _NUScanSetup:
     """Build the NU scan carry + step function (pure code motion).
 
@@ -390,14 +374,15 @@ def _build_nu_scan(
         refuse_subluminal_cells(materials, grid, step_grid.dt, design_box=design_box)
         _terminal_preparation.complete(grid, materials, pec_edge_masks, _pec_faces_frozen)
     state = init_state((grid.nx, grid.ny, grid.nz), field_dtype=field_dtype)
-    src_meta = [(s[0], s[1], s[2], s[3]) for s in sources]
+    from rfx.sources.msl_mode_launch import sheet_columns, source_metadata
+    src_meta = source_metadata(sources)
     element_edges = tuple((i, m.component, (int(m.i), int(m.j), int(m.k)))
                           for i, m in enumerate(rlc_metas)) if pinned_sheet_layout else ()
     materials, sheet_impedance = graded_edge_operands(
         materials, pec_occupancy, pinned_sheet_layout, sheet_impedance, grid=grid, sources=sources,
         waveguide_ports=waveguide_ports, dtype=state.ex.dtype, sheet_edge_masks=pec_static_edge_masks,
         periodic=grid.step_periodic, cells=pec_mask, sheets=pec_sheets, wires=pec_wires, element_edges=element_edges)
-    src_waveforms = drive_table([jnp.array(s[4]) for s in sources], src_meta, n_steps,
+    src_waveforms, src_shared = shared_drive_table([s[4] if isinstance(s[4], ScaledPulse) else jnp.array(s[4]) for s in sources], src_meta, n_steps,
         occupancy=pec_occupancy, sheet_edge_masks=pec_static_edge_masks, keep=materials.edge_keep, periodic=grid.step_periodic, dtype=field_dtype)
     prb_meta = [(p[0], p[1], p[2], p[3]) for p in probes]
 
@@ -454,8 +439,8 @@ def _build_nu_scan(
         carry_init["lorentz"] = lorentz_state
 
     sp_freqs, wp_meta, use_wire_ports = graded_accumulators(wire_ports, grid, s_param_freqs, carry_init)
-    if 'wire_sparams' in carry_init:
-        carry_init['_graded_sparam_comp'] = jax.tree.map(jnp.zeros_like, carry_init['wire_sparams'])
+    if GRADED_PORT_SPECTRA in carry_init:
+        carry_init['_graded_sparam_comp'] = jax.tree.map(jnp.zeros_like, carry_init[GRADED_PORT_SPECTRA])
 
     if use_dft_planes:
         carry_init["dft_planes"] = plane_carry(
@@ -481,6 +466,7 @@ def _build_nu_scan(
     src_carried: tuple = ()
     if not (use_debye or use_lorentz):
         src_carried = coupled_drive_columns(sources, materials, dt, periodic=curl_boundary.periodic, boundary=curl_boundary, grid=grid)
+    src_carried += sheet_columns(sources)
 
     if use_ntff:
         carry_init["ntff"] = ntff_data
@@ -546,7 +532,7 @@ def _build_nu_scan(
         "inv_dx": inv_dx,
         "inv_dx_h": inv_dx_h,
         "dx_arr": step_grid.dx_arr,
-        "drives": drive_layout(src_meta, src_waveforms.dtype, carried=src_carried),
+        "drives": drive_layout(src_meta, src_waveforms.dtype, carried=src_carried, shared=src_shared),
         "probe_table": graded_probe_table(prb_meta, grid.shape, dtype=state.ex.dtype),
         "materials": kernel_materials(materials, electric=not (use_debye or use_lorentz), epsilon=aniso_eps is None),
         "pec_edge_masks": pec_edge_masks,
@@ -561,10 +547,17 @@ def _build_nu_scan(
         "sheet_coeffs": sheet_coeffs if use_sheet_impedance else None,
         "design_box_coeffs": design_box_coeffs,
     }
+    from rfx.stepping.loop_constants import loop_coefficients
+    if not (use_debye or use_lorentz or use_design_box) and aniso_eps is None:
+        before = loop_coefficients(invariants["materials"], dt)
+        if before is not None:
+            invariants["loop_coefficients"] = before
+    magnetic_count = 0
     if mag_sources:
         mag_meta = [(s.i, s.j, s.k, s.component) for s in mag_sources]
-        invariants["mag_drives"] = drive_layout(mag_meta, src_waveforms.dtype)
-        waves = jnp.stack([s.waveform for s in mag_sources], axis=-1)
+        waves, mag_shared = shared_drive_table([s.waveform for s in mag_sources], mag_meta, n_steps, dtype=field_dtype)
+        magnetic_count = waves.shape[1]
+        invariants["mag_drives"] = drive_layout(mag_meta, src_waveforms.dtype, shared=mag_shared)
         src_waveforms = jnp.concatenate((src_waveforms, waves), axis=-1)
     if use_waveguide_ports:
         from rfx.measurement.waveguide_records import compile_waveguide_table
@@ -585,6 +578,8 @@ def _build_nu_scan(
             from rfx.measurement.coax_port import init_coax_records
             init_coax_records(carry_init, measurement, n_steps)
             invariants.update(coax_table=tables["coax_table"], coax_freqs=tables["coax_freqs"])
+        if tables["msl_table"].n_channels:
+            raise NotImplementedError("the graded step does not sample microstrip record channels")
         invariants["probe_table"] = tables["probe_table"]
         if wire_ports:
             invariants["port_table"] = tables["port_table"]
@@ -639,7 +634,11 @@ def _build_nu_scan(
         _accumulate_cm=_accumulate_cm if use_current_moments else None,
         emit_time_series=emit_time_series,
     )
-    step: Any = make_graded_step(ctx, magnetic_count=len(mag_sources or ()))
+    from rfx.stepping.loop_constants import default_gpu_gradient, gradient_operands
+    if default_gpu_gradient(checkpoint, ctx, materials, state.ex.dtype):
+        ctx, invariants["step_materials"] = gradient_operands(ctx, invariants["materials"], invariants)
+        checkpoint = False
+    step: Any = make_graded_step(ctx, magnetic_count=magnetic_count)
     if 'coax_table' in invariants:
         step.coax_plan = measurement
     if plan_owners is not None:
@@ -649,6 +648,7 @@ def _build_nu_scan(
         step_fn=partial(step, invariants=invariants),
         step_fn_inv=step,
         invariants=invariants,
+        checkpoint=bool(checkpoint),
         carry_init=carry_init,
         src_waveforms=src_waveforms,
         dt=grid.dt,

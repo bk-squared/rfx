@@ -306,14 +306,12 @@ PLACEMENT_ALLOWLIST = {
     ('runners/_distributed_common.py', 'init_cpml_slabs', "jnp.zeros((n_devices * shape[0], *shape[1:]), jnp.float32, device=NamedSharding(mesh, P('x')))"): (1, 'Single-device field-order CPML state placed per rank (#952).'),
     ('runners/distributed_nu.py', 'shard_cpml_state_x_slab', 'shard_stacked(value, shd)'): (1, 'Merge rank into field-order x for the shared CPML kernel (#952).'),
     ('runners/_distributed_ntff.py', 'initial', "jax.device_put(jnp.zeros((self.n_devices, self.capacity), self.dtype), NamedSharding(self.mesh, P('x')))"): (1, 'NTFF observer buffer; source/observer packing is step 3c.'),
+    ('runners/_distributed_ntff.py', 'initial', 'jax.make_array_from_callback(self.channel_shape, sharding, lambda index: np.zeros((self.rows, *self.channel_shape[1:]), self.dtype))'): (1, 'Zero far-field tail record, one block of time steps per device; no spatial array is cut.'),
     ('runners/_distributed_ntff.py', 'assemble', 'jax.device_put(buffer, NamedSharding(self.mesh, P()))'): (1, 'Replicated NTFF output assembly; gathering is step 3d.'),
     ('runners/_distributed_records.py', 'initial', "jax.device_put(np.zeros((self.mesh.size, self.capacity), self.dtype), NamedSharding(self.mesh, P('x')))"): (1, 'Per-rank record buffer (planes, flux, moments), largest owner\'s share (#1402 step 4u).'),
     ('runners/_distributed_records.py', 'replicated', 'jax.device_put(buffer, NamedSharding(self.mesh, P()))'): (1, 'Replicate a record buffer before indexing it by rank (#1441); output assembly.'),
     ('runners/_distributed_records.py', 'initial', "jax.device_put(np.zeros(shape, self.dtype), NamedSharding(self.mesh, P('x')))"): (1, 'Per-rank snapshot history per component, largest owner\'s share (#1402 step 4u).'),
     ('runners/_distributed_records.py', 'assemble', 'jax.device_put(a, NamedSharding(self.mesh, P()))'): (1, 'Replicate snapshot histories before indexing by rank (#1441); output assembly.'),
-    ('stepping/slab_update.py', '_concrete_on_mesh', 'jax.device_put(arr, sharding)'): (1, 'Replicated geometry, CPML profiles, source tables and step indices; callers use P().'),
-    ('stepping/slab_update.py', '_concrete_on_mesh', 'jax.make_array_from_callback(host.shape, sharding, lambda index: host[index])'): (1, 'Replicated geometry, CPML profiles, source tables and step indices; callers use P().'),
-    ('runners/distributed_nu.py', 'run_nonuniform_distributed_pec._zeros', 'jnp.zeros((n_devices * nx_local, ny, nz), dtype=jnp.float32, device=shd)'): (1, 'Direct zero field-carry allocation; no whole-domain slicing.'),
     ('runners/distributed_v2.py', '_shard_field_state', 'jax.device_put(state.ex, shd)'): (1, 'Compatibility placement of already laid-out field buffers and replicated step.'),
     ('runners/distributed_v2.py', '_shard_field_state', 'jax.device_put(state.ey, shd)'): (1, 'Compatibility placement of already laid-out field buffers and replicated step.'),
     ('runners/distributed_v2.py', '_shard_field_state', 'jax.device_put(state.ez, shd)'): (1, 'Compatibility placement of already laid-out field buffers and replicated step.'),
@@ -410,7 +408,7 @@ def test_scan_rejects_review_slicers(source):
 
 
 def test_scan_rejects_an_extra_call_at_an_allowed_site():
-    key = next(k for k in PLACEMENT_ALLOWLIST if k[1] == '_concrete_on_mesh' and 'device_put' in k[2])
+    key = next(k for k in PLACEMENT_ALLOWLIST if k[1] == 'replicated' and 'device_put' in k[2])
     path, owner, expression = key
     count, _ = PLACEMENT_ALLOWLIST[key]
     source = f'def {owner}(arr, sharding):\n' + ('    ' + expression + '\n') * (count + 1)

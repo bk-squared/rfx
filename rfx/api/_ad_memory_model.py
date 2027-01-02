@@ -28,8 +28,8 @@ def ntff_phase_faces():
     """The far-field faces with their own phase in the compiled program: all six from JAX 0.12.1, else one for all.
 
     Read on CPU, from the buffer assignments of 0.11.1 and 0.12.1 and the compiled totals of 0.10.2. The versions
-    between 0.11.1 and 0.12.1 were not read. From 0.12.2 a compiled gradient keeps whole-grid arrays too, which no
-    term here counts.
+    between 0.11.1 and 0.12.1 were not read. From 0.12.2 the time loop forms its constant arrays before the first
+    step (:func:`rfx.stepping.scan.step_scan`), so a compiled gradient keeps them once and not once per step.
     """
     own = _version_key(jax.__version__) >= _version_key(PHASE_PER_FACE_JAX)
     return NTFF_FACES if own else NTFF_FACES[:1]
@@ -71,8 +71,8 @@ def tape_accounting(sim, accounting, *, design_box, design, checkpoint, segmente
             raise ValueError("design='loads' takes no design_box: the traced values are the R, L and C of add_lumped_rlc")
         if not sim._lumped_rlc:
             raise ValueError("design='loads' needs at least one add_lumped_rlc element")
-        if distributed or accounting["grid_kind"] == "nonuniform":
-            raise NotImplementedError("design='loads' requires a uniform mesh on one device, where forward takes rlc_values_override")
+        if distributed:
+            raise NotImplementedError("design='loads' requires one device, where forward takes rlc_values_override")
     if not isinstance(checkpoint, bool):
         raise ValueError("checkpoint must be a bool")
     if sim._precision != "float32":
@@ -128,6 +128,7 @@ def tape_accounting(sim, accounting, *, design_box, design, checkpoint, segmente
         tape += box_observation_residual_bytes(excluded)
         if not resident:
             resident += carried_closed_box_line_bytes(sim, grid, n_steps, saved)
+    if not bounded:
         resident += STEP_INDEX_BYTES * int(n_steps)
     fixed = AD_MEMORY_C0_PER_CELL[kind] * accounting["cells"]
     if kerr:

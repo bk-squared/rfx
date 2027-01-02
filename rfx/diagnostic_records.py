@@ -17,6 +17,31 @@ LEGACY_SEVERITY = {
 }
 
 
+def _number(value):
+    if isinstance(value, Integral):
+        return int(value)
+    if isinstance(value, Real):
+        return float(value)
+    raise TypeError("a measured quantity needs a real host scalar")
+
+
+def _limit(value):
+    if value is None:
+        return None
+    if isinstance(value, tuple):
+        lo, hi = map(_number, value)
+        if not lo <= hi:
+            raise ValueError("expected ordered interval limits")
+        return lo, hi
+    return _number(value)
+
+
+def _json_number(value):
+    if isinstance(value, tuple):
+        return [_json_number(v) for v in value]
+    return str(value) if isinstance(value, float) and not math.isfinite(value) else value
+
+
 class _ImmutableValues(dict):
     """Scalar mapping compatible with dataclasses.asdict, deepcopy and pickle."""
 
@@ -47,16 +72,19 @@ class Diagnostic:
     values: Mapping[str, int | float | str]
     path: str | None = None
     source: str | None = None
+    measurements: tuple[tuple[str, str, int | float | tuple | None], ...] = ()
+
+    part_detail: str | None = None
 
     def __post_init__(self):
-        for name in ("code", "message", "subject", "path", "source"):
+        for name in ("code", "message", "subject", "path", "source", "part_detail"):
             value = getattr(self, name)
             if not isinstance(value, str) and not (
-                value is None and name in ("subject", "path", "source")
+                value is None and name in ("subject", "path", "source", "part_detail")
             ):
                 raise TypeError(
                     f"diagnostic {name} must be a string"
-                    + (" or None" if name in ("subject", "path", "source") else "")
+                    + (" or None" if name in ("subject", "path", "source", "part_detail") else "")
                 )
         if self.severity not in LEGACY_SEVERITY:
             raise ValueError(f"unknown diagnostic severity: {self.severity!r}")
@@ -71,7 +99,24 @@ class Diagnostic:
             elif not isinstance(value, str):
                 raise TypeError(f"diagnostic value {name!r} must be a scalar or string")
             values[name] = value
+        metadata = {}
+        for key, unit, limit in self.measurements:
+            if key in metadata or not isinstance(values.get(key), Real):
+                raise ValueError(f"expected a unique numerical diagnostic value for {key!r}")
+            if not isinstance(unit, str) or not unit.strip():
+                raise ValueError(f"missing unit for diagnostic value {key!r}")
+            metadata[key] = (key, unit, _limit(limit))
         object.__setattr__(self, "values", _ImmutableValues(values))
+        object.__setattr__(self, "measurements", tuple(metadata.values()))
+
+    def quantities(self) -> dict:
+        """Named observations in their original units, safe for strict JSON."""
+        meta = {key: (unit, _json_number(limit)) for key, unit, limit in self.measurements}
+        result = {}
+        for key, value in self.values.items():
+            unit, limit = meta.get(key, (None, None))
+            result[key] = {"value": _json_number(value), "unit": unit, "limit": limit}
+        return result
 
     @property
     def legacy_severity(self) -> str:
@@ -87,6 +132,8 @@ class Diagnostic:
                 tuple(sorted(self.values.items())),
                 self.path,
                 self.source,
+                self.measurements,
+                self.part_detail,
             )
         )
 
@@ -94,7 +141,7 @@ class Diagnostic:
         """Keep legacy report copying/pickling compatible with immutable values."""
         return type(self), (
             self.code, self.severity, self.subject, self.message,
-            dict(self.values), self.path, self.source,
+            dict(self.values), self.path, self.source, self.measurements, self.part_detail,
         )
 
     def to_dict(self) -> dict:
@@ -104,14 +151,8 @@ class Diagnostic:
             "severity": self.severity,
             "subject": self.subject,
             "message": self.message,
-            "values": {
-                name: (
-                    str(value)
-                    if isinstance(value, float) and not math.isfinite(value)
-                    else value
-                )
-                for name, value in self.values.items()
-            },
+            "values": {name: _json_number(value) for name, value in self.values.items()},
+            **({"measurements": self.quantities()} if self.measurements else {}),
             "path": self.path,
             "source": self.source,
         }
@@ -132,8 +173,9 @@ def from_legacy(
         }.get(severity, "advisory"),
         loc,
         str(message),
-        {},
+        getattr(message, "observations", {}),
         source=source,
+        measurements=getattr(message, "measurements", ()),
     )
 
 
@@ -151,4 +193,5 @@ def for_legacy_issue(diagnostic, message, severity):
         diagnostic,
         severity=level,
         message=text,
+        part_detail=diagnostic.part_detail if diagnostic.message == text else None,
     )

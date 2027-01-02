@@ -47,8 +47,8 @@ physical S11 design objective through `forward()` on every PR.
   `sim.forward(port_s11_freqs=...)`.
 - Memory sizing: `n_steps` / `num_periods` control the AD tape; for large
   step counts pass `checkpoint_segments` (≈2× compute for ≈√n_steps
-  memory; uniform single-device path only — non-uniform and
-  `distributed=True` raise).
+  memory; on one device, on a uniform or a graded mesh —
+  `distributed=True` raises).
 - Pass `port_s11_freqs=...` whenever the objective reads port S11.
 
 ## Direct `jax.grad` through a waveguide S-matrix calculation

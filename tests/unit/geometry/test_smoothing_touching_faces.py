@@ -264,6 +264,23 @@ def test_a_patch_on_a_substrate_without_an_end_never_gives_less_than_vacuum():
     assert compiled.min() > .999 and compiled.max() < 9.801
 
 
+def test_a_body_drawn_a_period_away_between_two_touching_bodies_is_the_one_in_the_cell():
+    """The second body ran on through the first one and painted over it: 2.5 instead of 4.0 on this edge (#4020)."""
+    unit = 1e-3
+    grid = Grid(10e9, (12 * unit, 8 * unit, 4 * unit), dx=unit, cpml_layers=0, periodic_axes="x")
+    first, second = (_box((1, 1, 1), (7, 7, 3), unit), 4.), (_box((7, 2, 1), (10, 6, 3), unit), 4.)
+
+    def eps(size, turns):
+        x = 12 * turns
+        block = Box(((x + 2.5) * unit, 2.5 * unit, unit), ((x + 4) * unit, 4 * size * unit, 3 * unit))
+        return jnp.stack(compute_smoothed_eps(grid, [first, (block, 10.), second], 1., dtype=jnp.float32))
+    inside = eps(1., 0)
+    assert inside[0, 3, 4, 1] == pytest.approx(.5 * (.5 * 10 + .5 * 4) + .5, rel=1e-5)
+    for turns in (-1, 1):
+        np.testing.assert_allclose(eps(1., turns), inside, rtol=1e-5)
+    np.testing.assert_allclose(jax.jit(lambda size: eps(size, 1))(jnp.float32(1.)), inside, rtol=2e-4)
+
+
 def test_the_top_of_a_rod_that_only_touches_a_cell_keeps_its_slope_in_a_compiled_call():
     """The top is a millionth of a cell above the end of a cell; without the cells it touches the slope is 0 there."""
     def total(top):

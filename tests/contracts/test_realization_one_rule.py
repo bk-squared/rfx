@@ -351,24 +351,23 @@ def test_forward_traced_dz_with_live_dt(nominal, monkeypatch):
         assert record.dt is None
 
 
-def test_nominal_reference_does_not_add_a_live_refusal():
+def test_a_traced_mesh_refuses_the_thin_metal_its_nominal_mesh_refuses():
     import jax
     import jax.numpy as jnp
-    observed = []
+    from rfx.errors import RfxRefusal
     profile = np.full(10, D)
 
     def evaluate(delta):
-        widths = jnp.asarray(profile).at[3].add(delta).at[4].add(-delta)
+        widths = profile if delta is None else jnp.asarray(profile).at[3].add(delta).at[4].add(-delta)
         sim = Simulation(freq_max=1e9, domain=(10*D,)*3, dx=D, boundary="pec",
-                         dz_profile=widths, nominal_profiles={"z": profile},
+                         dz_profile=widths, nominal_profiles=None if delta is None else {"z": profile},
                          dt=.2*D/299792458., dt_min_cell=.5*D)
         sim.add(Box((2*D, 2*D, 2.2*D), (6*D, 6*D, 2.8*D)), material="pec")
-        result = sim.forward(n_steps=1, skip_preflight=True)
-        observed.append(result.realized_geometry.realization_table.row("geometry[0]"))
-        return jnp.sum(result.time_series)
+        return jnp.sum(sim.forward(n_steps=1, skip_preflight=True).time_series)
 
-    assert jax.grad(evaluate)(0.) == 0.
-    assert observed[0].status == "not evaluated: traced"
+    for call in (lambda: evaluate(None), lambda: jax.grad(evaluate)(0.)):
+        with pytest.raises(RfxRefusal, match="thinner than one cell along z"):
+            call()
 
 
 @pytest.mark.parametrize("family", FAMILIES)
@@ -930,6 +929,66 @@ def test_periodic_wire_union_includes_terminal_edge():
     assert row.realized_intervals_m == ((n[9], n[10]),)
     assert row.realized_span_m == pytest.approx(n[10]-n[9])
     assert not [f for f in sim.preflight() if f.code == "realization"]
+
+
+@pytest.mark.parametrize("axis", "xyz")
+@pytest.mark.parametrize("kind", ("film", "f0", "pec"))
+def test_sheet_plane_is_judged_alike_on_a_periodic_normal(axis, kind):
+    """The period is long, so a missed plane stays under 1 % of it and only the shift can name it."""
+    from rfx.boundaries.spec import Boundary, BoundarySpec
+    normal = "xyz".index(axis)
+
+    def judged(face, plane):
+        size = [6*D]*3
+        size[normal] = 80*D
+        faces = {name: Boundary(lo="periodic", hi="periodic") for name in "xyz"}
+        faces[axis] = Boundary(lo=face, hi=face)
+        sim = Simulation(domain=tuple(size), dx=D, freq_max=1e9, boundary=BoundarySpec(**faces),
+                         cpml_layers=4 if face == "cpml" else 0)
+        lo, hi = [0.]*3, list(size)
+        lo[normal] = hi[normal] = plane*D
+        sheet = Box(tuple(lo), tuple(hi))
+        if kind == "pec":
+            sim.add(sheet, material="pec")
+        else:
+            sim.add_thin_conductor(sheet, sigma_bulk=1e3 if kind == "film" else 5.8e7, thickness=D/100,
+                                   **({"surface_impedance_f0": 1e9} if kind == "f0" else {}))
+        findings = [f for f in sim.preflight() if f.code == "realization" and "centroid" in str(f)]
+        label = "geometry[0]" if kind == "pec" else "thin_conductor[0]"
+        row = sim.realized_geometry().realization_table.row(label).axes[normal]
+        return bool(findings), row.realized_span_m, row.centroid_shift_cells
+
+    for plane, shift in ((40, 0.), (40.4, -.4), (39.6, .4)):
+        for face in ("periodic", "cpml"):
+            found, span, moved = judged(face, plane)
+            assert found is (shift != 0), (face, plane)
+            assert span == 0. and moved == pytest.approx(shift, abs=1e-6), (face, plane)
+    for plane, shift in ((0, 0.), (80, 0.), (79.6, .4)):
+        found, span, moved = judged("periodic", plane)
+        assert found is (shift != 0), plane
+        assert span == 0. and moved == pytest.approx(shift, abs=1e-6), plane
+
+
+@pytest.mark.parametrize("face,kind", (("periodic", "film"), ("periodic", "wire"), ("pec", "film")))
+def test_strict_preflight_admits_a_plane_and_refuses_a_miss_on_a_periodic_axis(face, kind):
+    from rfx.boundaries.spec import Boundary, BoundarySpec
+
+    def judged(y):
+        faces = {name: Boundary(lo="periodic", hi="periodic") for name in "xyz"}
+        faces["y"] = Boundary(lo=face, hi=face)
+        sim = Simulation(domain=(20*D, 80*D, 20*D), dx=D, freq_max=1e9, boundary=BoundarySpec(**faces),
+                         cpml_layers=0)
+        sim.add_source((10*D, 20*D, 10*D), "ez")
+        if kind == "film":
+            sim.add_thin_conductor(Box((0., y*D, 0.), (20*D, y*D, 20*D)), sigma_bulk=1e3, thickness=D/100)
+        else:
+            sim.add(PolylineWire(((5*D, y*D, 10*D), (15*D, y*D, 10*D)), radius=0), material="pec")
+        return sim
+
+    judged(40).preflight(strict=True)
+    for y in (39.6, 40.4):
+        with pytest.raises(ValueError, match="centroid"):
+            judged(y).preflight(strict=True)
 
 
 @pytest.mark.parametrize("graded", (False, True))

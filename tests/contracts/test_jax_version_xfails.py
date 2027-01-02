@@ -28,19 +28,19 @@ def test_the_hook_adds_a_strict_mark_from_the_entry_version(monkeypatch):
         assert again.marks == [], issue
 
 
-def test_rlc_copy_xfails_start_at_jax_0_11_2():
+def test_the_rlc_copy_tests_are_required_on_every_version():
     for topology in ("series", "parallel"):
         for path in ("uniform", "graded"):
             nodeid = (
                 "tests/contracts/test_rlc_adds_no_domain_copy.py::"
                 f"test_rlc_adds_no_domain_copy[{topology}-{path}]"
             )
-            assert plugin.reason_for(nodeid, (0, 11, 1)) is None
-            assert plugin.reason_for(nodeid, (0, 11, 2)).startswith("#2125 ")
+            for version in ((0, 11, 1), (0, 11, 2), (0, 12, 1), (0, 12, 2)):
+                assert plugin.reason_for(nodeid, version) is None
 
 
 def test_patch_entry_starts_at_the_patch_and_minor_entry_keeps_its_boundary():
-    patch_id = "tests/contracts/test_ad_memory_tape_terms.py::test_closed_box_record_memory_slope[record-chosen]"
+    patch_id = "tests/contracts/test_cpml_writeback_backend.py::test_selected_backend_probe_plain_vs_jit[240-graded]"
     assert plugin.reason_for(patch_id, (0, 12, 1)).startswith("#2896 ")
     assert plugin.reason_for(patch_id, (0, 12, 2)).startswith("#2896 ")
     assert plugin.reason_for(patch_id, (0, 13)).startswith("#2896 ")
@@ -52,8 +52,8 @@ def test_patch_entry_starts_at_the_patch_and_minor_entry_keeps_its_boundary():
     assert plugin.reason_for(minor_id, (0, 11, 9)) is None
 
 
-def test_the_tape_term_row_starts_at_jax_0_12_2():
-    node = "tests/contracts/test_ad_memory_tape_terms.py::test_ad_memory_tape_terms"
+def test_the_nested_scan_row_starts_at_jax_0_12_2():
+    node = "tests/unit/autodiff/test_nested_segmented_scan.py::test_nested_values_equal_plain_scan[lengths19-5]"
     assert plugin.reason_for(node, (0, 12, 1, 1)) is None
     for version in ((0, 12, 2), (0, 13)):
         assert plugin.reason_for(node, version).startswith("#3654 ")

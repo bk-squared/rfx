@@ -230,7 +230,6 @@ def test_waveguide_direct_override_writer_uses_cell_stage(keyword, operand):
 
 def _distributed_reference():
     """Fresh-process witness for host, jit and vmap slab inputs, at the seam."""
-    from rfx.runners import distributed_nu as nu
     sim, grid = _model("graded")
     sim._ports = []
     sim._lumped_rlc = []
@@ -241,26 +240,20 @@ def _distributed_reference():
     point = (5, 4, 6)
     expected, grad = reference(values, widths, 0, point, (False,) * 3)
     from rfx.stepping import slab_setup
-    run_pec, realize = nu.run_nonuniform_distributed_pec, slab_setup.realize_materials
+    realize = slab_setup.realize_materials
     for keyword, index in (("eps_override", 0), ("sigma_override", 1)):
         def consume(a):
             def stop(*args, **kw):
-                if getattr(args[0], "step_kind", None) == "wrapped":
-                    return run_pec(*args, **kw)
-                raise _Captured(("legacy",) + args[:2])
-            def stop_realize(*args, **kw):
-                """Rank r holds row r*nx_local+j at global x=r*nx_per_rank+j-1 in the wrapped step's cell stage."""
-                raise _Captured(("wrapped", args[2], realize(*args, **kw)[0].components))
-            with patch.object(nu, "run_nonuniform_distributed_pec", stop), \
-                    patch.object(slab_setup, "realize_materials", stop_realize):
+                """Rank r holds row r*nx_local+j at global x=r*nx_per_rank+j-1 in the step's cell stage."""
+                raise _Captured((args[2], realize(*args, **kw)[0].components))
+            with patch.object(slab_setup, "realize_materials", stop):
                 try:
                     sim.forward(n_steps=2, distributed=True, devices=jax.devices(),
                                 skip_preflight=True, **{keyword: a})
                 except _Captured as caught:
-                    route, layout, staged = caught.value
+                    layout, staged = caught.value
                 else:
                     raise AssertionError("slab consumer was not reached")
-            assert route == "wrapped", route
             rank = point[0] // layout.nx_per_rank
             at = (rank * layout.nx_local + point[0] - rank * layout.nx_per_rank + 1,) + point[1:]
             return (staged.eps_update, staged.sigma_update)[index][0][at]

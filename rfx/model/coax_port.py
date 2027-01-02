@@ -238,8 +238,8 @@ def coax_port_stage(sim, grid, materials, root, *, n_steps):
 
     Raise RfxUnsupported for insufficient absorber clearance or line length,
     an NTFF box that does not contain the shell/reference/pin, traced materials,
-    dispersive or Kerr material, mu_r != 1, sigma_film, surface_impedance_f0
-    or a lumped RLC stamp inside the bore, user PEC in front of the reference
+    dispersive or Kerr material, mu_r != 1, sigma_film, surface_impedance_f0,
+    a lumped RLC stamp or a volume other than lossless PTFE inside the bore, user PEC in front of the reference
     plane not admitted by terminates=, or a pin tip within one cell of a
     z absorber. Other exceptions propagate.
     """
@@ -257,8 +257,9 @@ def coax_port_stage(sim, grid, materials, root, *, n_steps):
     for mask, inside, span in zip(edge_bore, coax_interior_edges(cross),
                                   (line_nodes, line_nodes, line_cells)):
         mask[:, :, span] = inside[:, :, None]
-    from rfx.model.coax_admission import refuse_bore_materials
+    from rfx.model.coax_admission import refuse_bore_fill, refuse_bore_materials
     refuse_bore_materials(sim, root, materials, bore, edge_bore, getattr(grid, 'grid', None))
+    refuse_bore_fill(sim, root, materials, bore, port)
     named = [(cells, edges) for _, cells, edges in named_contact_edges(root, port)]
     refuse_front_metal(grid, root, port, layout, named)
     root = clear_coax_bore(root, bore, layout, edge_bore=edge_bore,

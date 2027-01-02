@@ -205,12 +205,12 @@ def _constant_conductivity(grid, pairs, sigmas):
 def smoothed_eps(sim, grid, materials, shape_eps_pairs, smoothing, *, sigma_given=False,
                  mu_r_override=None, conformal=False):
     """A diagonal H operand is present only when a magnetic interface cuts cells."""
-    from rfx.geometry._smoothing_refusal import admitted_magnetic_cut, refuse_smoothed_body_that_moves
+    from rfx.geometry._smoothing_refusal import (
+        admitted_magnetic_cut, one_with_held_cells, refuse_smoothed_body_that_moves)
     from rfx.geometry.magnetic_smoothing import smoothed_mu
     from rfx.geometry.node_tensor import SmoothedEps
 
-    if smoothing:
-        refuse_smoothed_body_that_moves(sim, grid)
+    held = refuse_smoothed_body_that_moves(sim, grid) if smoothing else {}
     cut = admitted_magnetic_cut(sim, grid, shape_eps_pairs, smoothing, conformal, mu_r_override)
     mu = None
     if cut is not None:
@@ -219,6 +219,10 @@ def smoothed_eps(sim, grid, materials, shape_eps_pairs, smoothing, *, sigma_give
         realized = materials.components or with_components(materials, grid, periodic=periodic).components
         mu = smoothed_mu(cut, realized.mu, resolve_coefficient_dtype(sim._precision))
     electric = _electric_edges(sim, grid, materials, shape_eps_pairs, smoothing, sigma_given=sigma_given)
+    if held:
+        one = one_with_held_cells(grid, held)
+        diagonal = tuple(eps * one.astype(eps.dtype) for eps in electric)
+        electric = replace(electric, diagonal=diagonal) if isinstance(electric, SmoothedEps) else diagonal
     if mu is None:
         return electric
     if getattr(sim, "_current_moments", None) is not None:

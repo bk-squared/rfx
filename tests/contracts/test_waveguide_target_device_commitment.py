@@ -381,6 +381,7 @@ def test_step_carry_cpml_rows_and_returns_commit_to_target_when_target_differs_f
         return
     import rfx.stepping.uniform_loop as uniform_loop
     import rfx.stepping.graded_loop as graded_loop
+    import rfx.stepping.segments as segments
     from collections import namedtuple
     from types import SimpleNamespace
     from rfx.measurement.coax_port import init_coax_records
@@ -404,6 +405,7 @@ def test_step_carry_cpml_rows_and_returns_commit_to_target_when_target_differs_f
     original_run = uniform_loop.run
     original_uniform_scan = uniform_loop.recorded_scan
     original_graded_scan = graded_loop.recorded_scan
+    original_plane_scan = segments.plane_scan
 
     def assert_cpml(carry, label):
         cpml = carry['cpml']
@@ -432,6 +434,9 @@ def test_step_carry_cpml_rows_and_returns_commit_to_target_when_target_differs_f
     def graded_scan(function, carry, rows, *args, **kwargs):
         return capture_scan(original_graded_scan, carry, rows, function, *args, **kwargs)
 
+    def plane_scan(function, carry, rows, *args, **kwargs):
+        return capture_scan(original_plane_scan, carry, rows, function, *args, **kwargs)
+
     def capture_run(*args, **kwargs):
         arguments = signature(original_run).bind(*args, **kwargs).arguments
         _assert_all_jax_leaves_committed(arguments['materials'], dev1, 'uniform materials')
@@ -452,6 +457,8 @@ def test_step_carry_cpml_rows_and_returns_commit_to_target_when_target_differs_f
     monkeypatch.setattr(uniform_loop, 'run', capture_run)
     monkeypatch.setattr(uniform_loop, 'recorded_scan', uniform_scan)
     monkeypatch.setattr(graded_loop, 'recorded_scan', graded_scan)
+    for module in (segments, graded_loop):
+        monkeypatch.setattr(module, 'plane_scan', plane_scan)
     with jax.default_device(dev0):
         freqs = jax.device_put(jnp.linspace(8.2e9, 12.4e9, 3, dtype=jnp.float32), dev1)
         result = _scene(freqs).compute_waveguide_s_matrix(

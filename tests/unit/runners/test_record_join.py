@@ -29,7 +29,10 @@ def test_same_buffer_bits(kind, padded, n):
     expected = arrays(kind, frozen(layout, buffer))
     actual = arrays(kind, layout.assemble(buffer))
     for index, (a, b) in enumerate(zip(actual, expected)):
-        assert a.sharding.is_fully_replicated
+        if kind == 'snapshots':
+            assert sum(shard.data.nbytes for shard in a.addressable_shards) == a.nbytes
+        else:
+            assert a.sharding.is_fully_replicated
         a, b = np.asarray(a), np.asarray(b)
         assert a.shape == b.shape and a.dtype == b.dtype
         if kind == 'moments':
@@ -49,7 +52,8 @@ def test_same_buffer_bits(kind, padded, n):
 def test_negative_zero_bits(kind):
     layout = layout_for(kind)
     buffer = filled(layout, zeros=True)
-    for a, b in zip(arrays(kind, layout.assemble(buffer)), arrays(kind, frozen(layout, buffer))):
+    expected = arrays(kind, frozen(layout, buffer))
+    for a, b in zip(arrays(kind, layout.assemble(buffer)), expected):
         a, b = np.asarray(a), np.asarray(b)
         if kind == 'moments':
             np.testing.assert_array_equal(a, b)
@@ -221,3 +225,27 @@ def test_time_plane_gradient():
     joined = sum(np.asarray(a).size for a in layout.assemble(carry))
     assert all(set(np.unique(np.asarray(a))) <= {0, 1} for a in gradient)
     assert sum(np.count_nonzero(a) for a in gradient) == joined
+
+
+def test_split_frames_reuse_the_history():
+    layout = layout_for('snapshots', 2, nx=18)
+    buffer = filled(layout)
+    expected = np.asarray(frozen(layout, buffer)['ez'])
+    frames = layout.assemble(buffer)['ez']
+    assert all(history.is_deleted() for history in buffer)
+    np.testing.assert_array_equal(np.asarray(frames), expected)
+
+
+def test_uneven_frames_without_a_cpu_backend_stay_on_every_device(monkeypatch):
+    import rfx.stepping.slab_gather as slab_gather
+
+    def missing():
+        raise RuntimeError('no CPU backend')
+
+    monkeypatch.setattr(slab_gather, 'host_cpu_device', missing)
+    layout = layout_for('snapshots', 2, nx=19)
+    buffer = filled(layout)
+    expected = np.asarray(frozen(layout, buffer)['ez'])
+    frames = layout.assemble(buffer)['ez']
+    assert frames.sharding.is_fully_replicated and len(frames.sharding.device_set) == 2
+    np.testing.assert_array_equal(np.asarray(frames), expected)

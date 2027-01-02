@@ -21,7 +21,7 @@ from rfx._internal import _realized
 import jax
 import jax.numpy as jnp
 
-from rfx.core.drives import drive_layout, inject_drives
+from rfx.core.drives import drive_layout, inject_drives, stored_samples
 
 from rfx.core.yee import FDTDState, MaterialArrays, init_state
 from rfx.stepping import update_h, update_e
@@ -512,11 +512,11 @@ def run_subgridded_jit(
     state_f = init_state(shape_f)
 
     if sources_f:
-        src_waveforms = jnp.stack([jnp.array(s[4]) for s in sources_f], axis=-1)
+        src_waveforms = jnp.stack([jnp.array(stored_samples(s[4])) for s in sources_f], axis=-1)
     else:
         src_waveforms = jnp.zeros((n_steps, 0), dtype=jnp.float32)
     if sources_c and inject_sources_on_coarse_shadow:
-        src_waveforms_c = jnp.stack([jnp.array(s[4]) for s in sources_c], axis=-1)
+        src_waveforms_c = jnp.stack([jnp.array(stored_samples(s[4])) for s in sources_c], axis=-1)
     else:
         src_waveforms_c = jnp.zeros((n_steps, 0), dtype=jnp.float32)
 

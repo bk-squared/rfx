@@ -21,6 +21,7 @@ from typing import Any, NamedTuple
 import jax
 import jax.numpy as jnp
 import numpy as np
+from jax.typing import ArrayLike
 
 
 def working(*arrays, xp=jnp):
@@ -99,6 +100,31 @@ def wave_ratio(numerator, denominator, *, missing=np.nan, xp=jnp):
     exponent = _exponent(_largest_part(below, xp), xp)
     ratio = _divided(above, exponent, xp) / _divided(below, exponent, xp)
     return xp.where(usable, ratio, _absent_or_undefined(ratio, numerator, denominator, missing, xp))
+
+
+def power_ratio(power: ArrayLike, reference: ArrayLike) -> jax.Array:
+    """``power / reference`` for two powers, with a gradient that holds however small they are.
+
+    The powers of :func:`~rfx.flux_spectrum` are often below 1e-25. The slope of a plain
+    quotient holds the square of the reference, which leaves single precision once the
+    reference is below about 1e-19, and ``jax.grad`` then returns NaN although the quotient
+    is right. Here both are divided by one power of two first. That adds no rounding, so
+    the ratio has the bits of ``power / reference``. The gradient holds in reverse and
+    forward mode and under ``jax.jit``, for a reference down to about 1e-37.
+
+    Parameters
+    ----------
+    power, reference : array_like
+        Two powers of the same unit, per frequency, such as the transmitted and the
+        incident one. Either may be negative: a flux carries the sign of its direction.
+
+    Returns
+    -------
+    jax.Array
+        The ratio. NaN where the reference is zero or below the smallest normal number of
+        its precision, and where either input is not finite.
+    """
+    return wave_ratio(power, reference)
 
 
 def times_measured(values, factor, *, xp=jnp):

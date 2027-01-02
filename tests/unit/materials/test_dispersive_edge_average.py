@@ -246,12 +246,14 @@ def test_homogeneous_regions_keep_the_one_per_cell_bits():
                                           cc0[sl])
 
 
-def test_the_distributed_mixed_update_is_the_single_device_one():
-    """A cell holding both a Debye and a Lorentz pole: the slab body used the
-    Lorentz build's 1/gamma_Lorentz for the Lorentz dP, the single-device
-    combined update 1/(gamma_Lorentz + sum beta). With the old body restored
-    this test's random state gives E up to 4.2 % apart (330 of 336 values)."""
-    from rfx.runners._distributed_common import _update_e_local_with_dispersion
+def test_the_graded_mixed_update_is_the_uniform_one():
+    """A cell holding both a Debye and a Lorentz pole: a former slab body used
+    the Lorentz build's 1/gamma_Lorentz for the Lorentz dP, the single-device
+    combined update 1/(gamma_Lorentz + sum beta), and gave this test's random
+    state E up to 4.2 % apart (330 of 336 values). The graded update every
+    slab steps with, given constant inverse spacings, is the uniform one to
+    float32 rounding."""
+    from rfx.stepping.graded_setup import _update_e_nu_dispersive
     from rfx.stepping.uniform_loop import _update_e_with_optional_dispersion
 
     rng = np.random.default_rng(12601)
@@ -270,8 +272,9 @@ def test_the_distributed_mixed_update_is_the_single_device_one():
                        vy=rnd(1, *SHAPE) * 1e-3,
                        vz=rnd(1, *SHAPE) * 1e-3)
     dx = 1e-3
-    a, _, _ = _update_e_local_with_dispersion(st, mats, DT, dx,
-                                              debye=(dco, dst), lorentz=(lco, lst), high_wall=(False, False, False))
+    inverse = tuple(jnp.full(n, 1.0 / dx, jnp.float32) for n in SHAPE)
+    a, _, _ = _update_e_nu_dispersive(st, mats, DT, *inverse,
+                                      debye=(dco, dst), lorentz=(lco, lst))
     b, _, _ = _update_e_with_optional_dispersion(st, mats, DT, dx,
                                                  debye=(dco, dst),
                                                  lorentz=(lco, lst), high_wall=(False, False, False))

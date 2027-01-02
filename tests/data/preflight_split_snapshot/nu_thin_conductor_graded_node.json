@@ -6,7 +6,9 @@
         "loc": null,
         "numbers": [],
         "severity": "warning",
-        "source": "_validate_cfg_no_sources"
+        "source": "_validate_cfg_no_sources",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "thin_conductor_graded_node",
@@ -20,7 +22,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_thin_conductor_graded_node"
+        "source": "_validate_cfg_thin_conductor_graded_node",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "nu_grading_ratio_beyond_validated_cap",
@@ -37,7 +41,9 @@
           1.4
         ],
         "severity": "warning",
-        "source": "_validate_cfg_multiband_grading"
+        "source": "_validate_cfg_multiband_grading",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_effective_size",
@@ -70,7 +76,9 @@
           3.0
         ],
         "severity": "error",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "thin_absorber",
@@ -96,7 +104,9 @@
           16.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_thin_absorber"
+        "source": "_validate_cfg_thin_absorber",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 1,

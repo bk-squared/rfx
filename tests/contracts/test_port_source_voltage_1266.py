@@ -199,7 +199,8 @@ def msl_response(lane, mode, *, mutation=False):
 
 
 @pytest.mark.parametrize('lane,mode', [
-    ('uniform', 'uniform'), ('uniform', 'laplace'), ('x_graded', 'laplace'), ('y_graded', 'laplace')])
+    ('uniform', 'uniform'), ('uniform', 'laplace'), ('x_graded', 'laplace'), ('y_graded', 'laplace'),
+    ('z_graded', 'laplace')])
 def test_msl_source_voltage_from_solved_gap_field(lane, mode):
     ratio = msl_response(lane, mode)
     print(f'MSL {lane=} {mode=} f={FREQUENCY:g} V/W={ratio!r}, error={abs(ratio-1):.12g}')
@@ -210,16 +211,3 @@ def test_old_msl_legacy_drive_fails_voltage_oracle():
     ratio = msl_response('uniform', 'uniform', mutation=True)
     print(f'old MSL legacy V/W={ratio!r}, error={abs(ratio-1):.12g}')
     assert abs(ratio-1) > VOLTAGE_RTOL
-
-
-@pytest.mark.xfail(strict=True, reason="MSL feed profile solved on equal cells; cells graded over the substrate height give V/w 1.009 (#1373 note)")
-def test_msl_graded_height_source_voltage():
-    """Measure the limitation against the desired voltage, so a fix XPASSes.
-
-    Do not assert proximity to the known wrong value: that would keep this
-    test failing after the profile normalization is fixed.
-    """
-    ratio = msl_response('z_graded', 'laplace')
-    deviation = abs(ratio - 1)
-    print(f'MSL z_graded: V/W={ratio!r}, deviation={deviation:.12g}')
-    assert deviation <= VOLTAGE_RTOL

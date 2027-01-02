@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import functools
 import inspect
-import threading
 from collections.abc import Callable
 from dataclasses import fields, is_dataclass, replace
 from types import SimpleNamespace
@@ -41,7 +40,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from rfx.core.jax_utils import is_tracer
+from rfx.core.jax_utils import _under_external_jax_transform, is_tracer
 from rfx.errors import ConfigurationWarning, RfxRefusal, RfxUnsupported
 from rfx.runners._smoothing_admission import refuse_forward_smoothing  # noqa: F401
 from rfx.runners._component_admission import admit_component_cells
@@ -194,7 +193,9 @@ def _pec(kind: str) -> Callable:
     def active(sim) -> bool:
         shapes = list(_pec_shapes(sim))
         lattice = _wire_lattice(sim) if any(getattr(s, "points", None) is not None for s in shapes) else None
-        return any(_pec_kind(sim, shape, lattice) == kind for shape in shapes)
+        from rfx.geometry.curved import solved_as_sheet
+        return any(("pec_sheet" if solved_as_sheet(sim, shape) else _pec_kind(sim, shape, lattice)) == kind
+                   for shape in shapes)
     return active
 
 
@@ -502,7 +503,8 @@ _ADMITTED_ON: dict[Row, frozenset] = {
     ("_energy_windows", "energy"): _NO_SHEETS | (frozenset(CALCULATORS) - {"topology_optimize"}),
     ("_flux_monitors", "flux"): _NO_SHEETS | {"run_distributed"},
     ("_ntff", "ntff_box"): _OTHER_RUNNERS - {"run_subgridded"},
-    ("_ntff_witness", "tail"): frozenset({"run_uniform", "run_nonuniform"}),
+    ("_ntff_witness", "tail"): frozenset({"run_uniform", "run_nonuniform",
+                                          "run_distributed", "run_distributed_nu"}),
     ("_current_moments", "block_moments"): _NO_SHEETS | {"run_distributed"},
 }
 
@@ -808,6 +810,8 @@ for _kind in ("plane_wave", "closed_box"):
         _ADMITTED_ON[_row] = _ADMITTED_ON[_row] | {"run_distributed"}
 
 for _row, _lanes in _ADMITTED_ON.items():
+    if _row == ("_ntff_witness", "tail"):
+        continue
     _ADMITTED_ON[_row] = (_lanes - {"fwd_distributed"}) | (
         {"fwd_distributed"} if "run_distributed" in _lanes else set())
 
@@ -1577,28 +1581,6 @@ def admit_run_s_matrix(sim, *, compute_s_params=None, conformal_pec=None,
             "run() cannot compute its lumped/wire S-matrix with these inputs: "
             + inputs + ". Use compute_s_params=False for fields only, or remove "
             "the unsupported input.") from error
-
-
-def _eager_trace_state(get_opaque_trace_state):
-    """The trace state of a thread no transformation has entered (state is per thread)."""
-    state = []
-    thread = threading.Thread(target=lambda: state.append(get_opaque_trace_state()))
-    thread.start()
-    thread.join()
-    return state[0]
-
-
-def _under_external_jax_transform() -> bool:
-    """Compare the caller's trace state with an untransformed thread's (jax 0.10 and 0.11)."""
-    try:
-        from jax.extend.core import get_opaque_trace_state
-    except ImportError:
-        try:
-            from jax.core import get_opaque_trace_state
-        except ImportError:
-            from jax.core import trace_state_clean
-            return not trace_state_clean()
-    return get_opaque_trace_state() != _eager_trace_state(get_opaque_trace_state)
 
 
 def _refuse_transformed_extended_tfsf(entry, until_decay=None, decay_max_steps=None) -> None:

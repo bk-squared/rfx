@@ -95,7 +95,7 @@ def test_source_first_e_update(case):
     sig = float(c.sigma_update[2][idx])
     beta = 0
     if case == "debye":
-        beta = float(jnp.sum(c.debye.coefficients[1][2], axis=0)[idx])
+        beta = float(jnp.sum(c.debye.at(idx)[1][2]))
     cb = dt / (EPS * eps + beta + sig * dt / 2)
     if case == "smooth":
         cb = dt / (EPS * float(c.tensor.eps[2][idx]) + sig * dt / 2)
@@ -162,58 +162,6 @@ def test_graded_source_final_stamp(kind, later_first):
     np.testing.assert_allclose(
         np.asarray(result.time_series).reshape(-1)[0], cb / volume, rtol=3e-7
     )
-
-
-@pytest.mark.parametrize("kind", ("plain", "debye", "lorentz", "mixed"))
-def test_msl_jm_each_component(kind):
-    """With H=0, each unit modal J correction is Cb(component)/dx."""
-    from types import SimpleNamespace
-    from rfx.model.materials import with_components
-    from rfx.sources.msl_port import make_msl_port_sources_jm
-
-    s = Simulation(
-        freq_max=8e9, domain=(0.008,) * 3, dx=0.001, cpml_layers=0, boundary="pec"
-    )
-    extra = {}
-    if kind in ("debye", "mixed"):
-        extra["debye_poles"] = [DebyePole(2.0, 1 / (2 * np.pi * 9e9))]
-    if kind in ("lorentz", "mixed"):
-        extra["lorentz_poles"] = [
-            LorentzPole(2 * np.pi * 9e9, 2e9, 2 * (2 * np.pi * 9e9) ** 2)
-        ]
-    s.add_material("slab", eps_r=2.0, **extra)
-    s.add(Box((0, 0.004, 0), (0.008,) * 3), material="slab")
-    grid = s._build_grid()
-    materials, ds, ls, *_ = s._assemble_materials(grid, pec_sheets=[], pec_wires=[])
-    materials = with_components(
-        materials, grid, periodic=(False,) * 3, debye_spec=ds, lorentz_spec=ls
-    )
-    em = SimpleNamespace(
-        j_grid_lo=4,
-        k_grid_lo=4,
-        n_y_grid=1,
-        n_z_grid=1,
-        cell_indices=[(4, 4, 4)],
-        ey=np.zeros((1, 1)),
-        ez=np.zeros((1, 1)),
-        hy=np.ones((1, 1)),
-        hz=np.ones((1, 1)),
-    )
-    electric, _ = make_msl_port_sources_jm(
-        grid,
-        SimpleNamespace(excitation=jnp.ones_like, direction="+x"),
-        materials,
-        2,
-        em,
-    dtype='float32')
-    for spec, eps, fraction, sign in zip(electric, (1.5, 2.0), (0.5, 1.0), (1, -1)):
-        beta = (
-            EPS * 2 * grid.dt / (2 / (2 * np.pi * 9e9) + grid.dt) * fraction
-            if ds
-            else 0
-        )
-        reference = sign * grid.dt / (EPS * eps + beta) / grid.dx
-        np.testing.assert_allclose(spec.waveform[0], reference, rtol=3e-7)
 
 
 @pytest.mark.parametrize('kind', ['debye', 'lorentz'])

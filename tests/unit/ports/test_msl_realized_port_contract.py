@@ -289,7 +289,7 @@ def test_direct_transition_cannot_silently_drop_lossy_sheets():
 
 @pytest.mark.parametrize("direction", ["+x", "+y"])
 @pytest.mark.parametrize("width_node", [10, 8], ids=["trace", "fringe"])
-def test_forward_reserves_every_cell_that_owns_the_source_edge(direction, width_node, monkeypatch):
+def test_forward_reserves_only_cells_that_own_a_source_edge(direction, width_node, monkeypatch):
     import jax.numpy as jnp
     import rfx.simulation as stepping
     from rfx.sources.msl_port import msl_cell
@@ -306,11 +306,16 @@ def test_forward_reserves_every_cell_that_owns_the_source_edge(direction, width_
 
     def capture(*args, **kwargs):
         driven = [s for s in kwargs["sources"] if (s.i, s.j, s.k) == edge]
-        assert len(driven) == 1 and np.max(np.abs(driven[0].waveform)) > 0.
         actual = kwargs["pec_occupancy"]
-        assert actual[diagonal_owner] == 0.
+        if width_node == 10:
+            assert len(driven) == 1 and np.max(np.abs(driven[0].waveform)) > 0.
+            assert actual[diagonal_owner] == 0.
+            assert not realized_pec_edge_masks(actual > .5)[2][edge]
+        else:
+            assert not driven
+            assert actual[diagonal_owner] == 1.
+            assert realized_pec_edge_masks(actual > .5)[2][edge]
         assert actual[remote] == pytest.approx(.4)
-        assert not realized_pec_edge_masks(actual > .5)[2][edge]
         raise Captured
 
     monkeypatch.setattr(stepping, "run", capture)
@@ -324,8 +329,7 @@ def test_forward_density_reservation_preserves_derivatives_outside_the_port(monk
     import rfx.simulation as stepping
     sim, _ = _model()
     grid = sim._build_grid()
-    FRINGE_SOURCE_DIAGONAL_OWNER = (7, 7, 8)
-    diagonal, remote = FRINGE_SOURCE_DIAGONAL_OWNER, (2, 2, 2)
+    diagonal, remote = (7, 9, 8), (7, 7, 8)
 
     class Captured(Exception):
         pass
@@ -349,13 +353,13 @@ def test_forward_density_reservation_preserves_derivatives_outside_the_port(monk
 
 
 def test_kottke_release_preserves_the_nonincident_fringe_neighbour(monkeypatch):
-    """Four cells of lateral Laplace padding put the last fringe source at w=18 beyond the trace end at w=14."""
+    """The last source is at the trace end. Its next nonincident cell keeps its density."""
     import jax.numpy as jnp
     import rfx.geometry.smoothing as smoothing
     import rfx.simulation as stepping
     sim, _ = _model(pec_occupancy_model="kottke")
     grid = sim._build_grid()
-    edge, neighbour, remote = (8, 18, 8), (8, 19, 8), (2, 2, 2)
+    edge, neighbour, remote = (8, 14, 8), (8, 15, 8), (2, 2, 2)
     density = jnp.zeros(grid.shape).at[neighbour].set(1.).at[remote].set(.4)
     original = smoothing.kottke_inv_eps_from_occupancy
     seen = []
@@ -395,6 +399,96 @@ def test_a_narrow_trace_uses_the_registered_center_not_the_rounded_endpoints():
     profile = compute_msl_mode_profile(grid, port, 3.)
     row = 11-profile["j_grid_lo"]
     assert np.sum(profile["ez_profile"][row])*DX == pytest.approx(1., rel=1e-12)
+
+
+@pytest.mark.parametrize("graded", [False, True])
+@pytest.mark.parametrize("ends", [(10.4, 11.4), (10.8, 11.2)])
+def test_off_mesh_load_uses_only_realized_metal_at_the_declared_resistance(graded, ends):
+    from rfx.core.yee import cell_totals, init_materials
+    from rfx.sources.msl_port import compute_msl_mode_profile, setup_msl_port
+
+    dy = 1.2 * DX if graded else DX
+    bounds = dict(y_lo=ends[0] * dy, y_hi=ends[1] * dy)
+    grid, port, hard, _ = _validate(_model(nonuniform=graded, trace_width=ends), **bounds)
+    port = replace(port, **bounds)
+    profile = compute_msl_mode_profile(grid, port, 3.)
+    loaded = setup_msl_port(grid, port, init_materials(grid.shape), mode_profile=profile)
+    sigma = np.asarray(cell_totals(loaded, "sigma"))
+    metal = np.flatnonzero(np.asarray(hard[0])[8, :, 10])
+    assert metal.tolist() == [11]
+    assert set(map(tuple, np.argwhere(sigma))) == {(8, j, k) for j in metal for k in range(6, 10)}
+    dz = np.asarray(grid.cells("z"))[6:10]
+    resistance = np.sum(dz / (sigma[8, 11, 6:10] * DX * dy))
+    assert resistance == pytest.approx(port.impedance, rel=1e-6)
+
+
+@pytest.mark.parametrize("mode", ["uniform", "laplace"])
+@pytest.mark.parametrize("graded", [False, True])
+@pytest.mark.parametrize("start, expected", [(5., [5, 6, 7]), (6.1, [7])])
+def test_half_strip_load_counts_images_at_the_realized_wall(mode, graded, start, expected):
+    from rfx.core.yee import cell_totals, init_materials
+    from rfx.sources.msl_port import compute_msl_mode_profile, setup_msl_port
+
+    end = 6.2 * DX
+    mesh = dict(dy_profile=DX * np.array([.9, 1.1, 1., 1., 1., 1., 1.])) if graded else {}
+    sim = Simulation(5e9, (.024, end, .008), dx=DX, snap="declared", cpml_layers=4,
+                     boundary=BoundarySpec(x="cpml", y=Boundary(lo="cpml", hi="pmc"), z="pec"), **mesh)
+    sim.add(Box((.002, start * DX, .003), (.022, end, .003)), material="pec")
+    sim.add_msl_port((.008, end, 0.), width=2 * (end - start * DX), height=.003,
+                     direction="+x", impedance=50., mode=mode, n_probe_offset=3, n_probe_spacing=2)
+    grid, port, hard, _ = _validate((sim, graded))
+    span = msl_cross_section_span(grid, port)
+    feed, wall = span["i_feed"], grid.shape[1] - 1
+    assert span["half"] == "hi" and span["w_centre"] == wall
+    metal = np.flatnonzero(np.asarray(hard[0])[feed, :, 3])
+    assert (metal - grid.pad_y_lo).tolist() == expected
+    profile = compute_msl_mode_profile(grid, port, 1.) if mode == "laplace" else None
+    loaded = setup_msl_port(grid, port, init_materials(grid.shape), mode_profile=profile)
+    sigma = np.asarray(cell_totals(loaded, "sigma"))
+    assert set(map(tuple, np.argwhere(sigma))) == {(feed, j, k) for j in metal for k in range(3)}
+    resistance = np.sum(DX / (sigma[feed, metal, :3] * DX**2), axis=1)
+    conductance = np.sum(np.where(metal == wall, 1, 2) / resistance)
+    assert 1 / conductance == pytest.approx(50., rel=1e-6)
+
+
+@pytest.mark.parametrize("end, nodes", [(6., [5, 6]), (6.02, [5, 6]), (6.49, [5, 6]), (6.51, [5, 6, 7])])
+def test_half_strip_centred_on_a_declared_wall_rounded_either_way(end, nodes):
+    from rfx.core.yee import cell_totals, init_materials
+    from rfx.sources.msl_port import setup_msl_port
+
+    end = end * DX
+    sim = Simulation(5e9, (.024, end, .008), dx=DX, snap="declared", cpml_layers=4,
+                     boundary=BoundarySpec(x="cpml", y=Boundary(lo="pec", hi="pmc"), z="pec"))
+    sim.add(Box((.002, .005, .003), (.022, end, .003)), material="pec")
+    sim.add_msl_port((.008, end, 0.), width=2 * (end - .005), height=.003, direction="+x",
+                     impedance=50., mode="uniform", n_probe_offset=3, n_probe_spacing=2)
+    grid, port, hard, _ = _validate((sim, False))
+    span = msl_cross_section_span(grid, port)
+    feed, wall = span["i_feed"], grid.shape[1] - 1
+    metal = np.flatnonzero(np.asarray(hard[0])[feed, :, 3])
+    assert span["half"] == "hi" and metal.tolist() == nodes == list(span["width_nodes"])
+    sigma = np.asarray(cell_totals(setup_msl_port(grid, port, init_materials(grid.shape)), "sigma"))
+    resistance = np.sum(DX / (sigma[feed, metal, :3] * DX**2), axis=1)
+    assert 1 / np.sum(np.where(metal == wall, 1, 2) / resistance) == pytest.approx(50., rel=1e-6)
+
+
+@pytest.mark.parametrize("graded", [False, True])
+@pytest.mark.parametrize("direction", ["+x", "-y"])
+@pytest.mark.parametrize("thickness", [0., 2.])
+@pytest.mark.parametrize("ends", [(8., 12.), (8.4, 11.6), (8.6, 11.4), (8.500012, 11.499988)])
+def test_the_current_aperture_encloses_the_metal_and_the_load_stands_on_it(ends, thickness, direction, graded):
+    cell = 1.2 * DX if graded and direction == "+x" else DX
+    bounds = dict(y_lo=ends[0] * cell, y_hi=ends[1] * cell)
+    grid, port, hard, _ = _validate(_model(
+        direction=direction, nonuniform=graded, trace_width=ends, trace_thickness=thickness), **bounds)
+    span = msl_cross_section_span(grid, replace(port, **bounds))
+    index = [slice(None)] * 3
+    index[span["prop_idx"]], index[span["normal_idx"]] = span["i_board"], span["n_hi"]
+    metal = np.flatnonzero(np.asarray(hard[span["prop_idx"]])[tuple(index)])
+    assert set(span["width_nodes"]) <= set(metal.tolist())
+    assert span["w_lo"] <= metal[0] and metal[-1] <= span["w_hi"]
+    if thickness:
+        assert [span["w_lo"], span["w_hi"]] == [metal[0], metal[-1]]
 
 
 def test_a_geometry_addition_invalidates_an_earlier_attachment_check():

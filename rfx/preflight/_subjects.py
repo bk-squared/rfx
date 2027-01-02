@@ -9,7 +9,7 @@ from rfx.preflight._not_judged import is_tracer_error, not_judged
 
 from dataclasses import dataclass, replace
 from collections.abc import Callable, Sequence
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 import numpy as np
 
@@ -94,6 +94,22 @@ class _Selection:
     def record(self):
         return self.reader() if self.reader is not None else finding_record(self.sim)
 
+    def names(self):
+        names = {}
+        for attr, prefix in _COLLECTIONS.items():
+            if not any(k.startswith(prefix + "[") for k in self.keys):
+                continue
+            labels = None
+            if attr == "_geometry":
+                from rfx.geometry.composite import entry_labels
+                labels = entry_labels(cast(Any, self.sim))
+            for index, entry in enumerate(getattr(self.sim, attr, ())):
+                key = labels[index] if labels is not None else f"{prefix}[{index}]"
+                name = getattr(entry, "name", None)
+                if key in self.keys and isinstance(name, str) and name:
+                    names[key] = name
+        return names
+
     def resolve(self):
         if not self.keys:
             return ()
@@ -176,6 +192,7 @@ def resolve_findings(issues):
                 if key not in records:
                     records[key] = _finding_view(selection.sim, selection.record())
                 selection.reader = lambda record=records[key]: record
+            issue._names = selection.names()
             issue._subjects = selection.resolve()
         except TimeoutError:
             raise

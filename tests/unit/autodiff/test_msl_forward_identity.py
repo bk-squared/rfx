@@ -65,7 +65,8 @@ def _build_planted_sim(monkeypatch, scale: float):
         """
         grid = self._build_grid()
         planes = {}
-        for entry in self._dft_planes:
+        from tests._msl_probe0 import vi_plant_entries
+        for entry in vi_plant_entries(self):
             match = _NAME_RE.fullmatch(entry.name)
             assert match is not None, f"unexpected probe name {entry.name!r}"
             driven, port = int(match["run"]), int(match["port"])

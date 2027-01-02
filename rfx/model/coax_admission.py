@@ -96,6 +96,55 @@ def refuse_bore_materials(sim, root, materials, bore, edge_bore, layout_grid=Non
             raise RfxUnsupported(f'add_coaxial_port(): lumped RLC stamp {index} inside the bore at {edge}')
 
 
+def refuse_bore_fill(sim, root, materials, bore, port):
+    """The line's own fill replaces every cell of ``bore``, so a volume drawn there must be that fill.
+
+    An undrawn cell is empty. Metal drawn there is not a fill: the port releases it.
+    """
+    from rfx.core.jax_utils import is_tracer
+    from rfx._traced_check import traced_check
+    from rfx.model.coax_stamp import PTFE_EPS_R
+    cells = np.nonzero(bore)
+
+    def inside(values):
+        return values[cells] if is_tracer(values) else np.asarray(values)[cells]
+
+    drawn = [(entry.material_name, inside(root.geometry_masks[id(entry)]))
+             for entry in sim._geometry if id(entry) in root.geometry_masks]
+    names = [name for name, _ in drawn]
+
+    def check(eps_r, sigma, metal, masks):
+        eps_r, sigma = np.asarray(eps_r), np.asarray(sigma)
+        owner = np.full(eps_r.shape, -1)
+        for index, mask in enumerate(masks):
+            owner[np.asarray(mask, bool)] = index
+        same = np.isclose(eps_r, PTFE_EPS_R, rtol=1e-6, atol=0.) | ((owner < 0) & (eps_r == 1))
+        wrong = ~(same & (sigma == 0))
+        if metal is not None:
+            wrong &= ~np.asarray(metal, bool)
+        if not wrong.any():
+            return
+        found = []
+        for index in np.unique(owner[wrong]):
+            here = wrong & (owner == index)
+            found.append(f"{repr(names[index]) if index >= 0 else 'an unnamed medium'} (eps_r {_span(eps_r[here])}, "
+                         f"sigma {_span(sigma[here])} S/m, {np.count_nonzero(here)} cells)")
+        side = 'above' if port.face == 'top' else 'below'
+        raise RfxUnsupported(
+            f"add_coaxial_port(): material {', '.join(found)} is drawn inside the bore. The port fills its bore, within "
+            f"outer_radius={port.outer_radius} m {side} the reference plane z={port.position[2]} m, with lossless PTFE "
+            f"(eps_r {PTFE_EPS_R}), and would replace it. Leave the bore empty, or draw PTFE there "
+            "(material='ptfe') over the other material. The port has no other filling")
+
+    traced_check('add_coaxial_port()', 'filling of the bore', check, inside(materials.eps_r), inside(materials.sigma),
+                 None if root.pec_cells is None else inside(root.pec_cells), [mask for _, mask in drawn])
+
+
+def _span(values):
+    low, high = f'{values.min():.6g}', f'{values.max():.6g}'
+    return low if low == high else f'{low} to {high}'
+
+
 def refuse_design_box(design, root):
     from rfx.model.design_admission import cells_in_box
     if design is not None:

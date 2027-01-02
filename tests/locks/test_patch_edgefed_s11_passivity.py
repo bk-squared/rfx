@@ -28,9 +28,8 @@ feed plane; Zin is a port-plane observable, and 3.94 mm of line (2*beta*L =
 1.6-3.9 rad over 6-14 GHz) turns this board's high-impedance antiresonance into
 a low-impedance resonance (crossing 7.46 -> 8.24 GHz, in-band max Re(Zin)
 1223 -> 15 ohm; VESSL 369367270919). So this gate reads S at the probe-0 plane:
-``tests/_msl_probe0.probe0_s`` undoes the shift with the result's own
-``shift_beta`` and ``reference_plane_offsets_m``. |S11| is the same at either
-plane.
+``tests/_msl_probe0.mode_probe0_s`` undoes the shift with the result's own
+``line_gammas``, ``modal_line_impedances`` and ``reference_plane_offsets_m``.
 
 THE BOARD THIS GATE MEASURES ("Board S", issue #782 one-mesh anchor rule)
 -------------------------------------------------------------------------
@@ -182,7 +181,7 @@ import warnings
 
 import jax.numpy as jnp
 import numpy as np
-from tests._msl_probe0 import line_s, probe0_s
+from tests._msl_probe0 import mode_probe0_s
 import pytest
 
 from rfx import Box, Simulation
@@ -402,7 +401,7 @@ def test_patch_edgefed_s11_passive_and_match():
 
 
     fr = np.asarray(res.freqs, dtype=float) / 1e9
-    s = np.asarray(probe0_s(res, line_s(res)))[0, 0, :]
+    s = mode_probe0_s(res)[0, 0, :]
     z0 = np.asarray(res.Z0)[0, :]
     g = _gate_readings(fr, s, z0)
 

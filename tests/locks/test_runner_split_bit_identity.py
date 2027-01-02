@@ -27,12 +27,10 @@ This is the hazard the gate exists for. Moving a helper out of a ``run_*``
 closure changes what is a free variable and what is an argument, which changes
 the jaxpr the tracer builds, which XLA is free to fuse differently -- and float
 addition is not associative, so a different fusion can change the last bits.
-Three of the helpers the first leg wants (``_shard_stacked``,
-``_sample_probes_shmap``, ``_inject_sources_shmap``) are defined INSIDE
-``run_distributed`` / ``run_nonuniform_distributed_pec`` and capture the mesh,
-the sharding, and -- inside a Python loop unrolled at trace time -- the probe
-and source specs, so the traced graph depends on those VALUES and not only on
-their shapes. A fusion change of that kind shows up as a last-bit difference in
+The helpers the first leg moved were defined INSIDE ``run_distributed`` /
+``run_nonuniform_distributed_pec`` and captured the mesh, the sharding, and --
+inside a Python loop unrolled at trace time -- the probe and source specs, so
+the traced graph depended on those VALUES and not only on their shapes. A fusion change of that kind shows up as a last-bit difference in
 the field arrays long before it is visible in a probe trace, which is why every
 snapshot here carries ``state.{ex,ey,ez,hx,hy,hz,step}`` and not just
 ``time_series``. If a leg does trip it, the mitigation is to keep the helper
@@ -109,7 +107,9 @@ Fifteen since #1053 leg 0. That issue ports ``distributed_nu``'s realized-PEC
 mask stage onto ``distributed_v2``, and the two rows it adds
 (``distributed_v2_pec_body_seam`` / ``…_interior``) pin the kernel on the body
 geometry v2 acquires, captured on the pre-move tree. The thirteen #1038 rows
-above are untouched by that capture and keep their original digests.
+above are untouched by that capture and keep their original digests. Since the
+several-device graded loop became the one time loop, both and the seam fixture
+read the metal edges each slab hands that loop.
 
 Thirteen since #1296, which removed the pmap runner and with it the two
 ``distributed_v1_*`` rows. The v1-versus-v2 measurement above is theirs and
@@ -159,7 +159,6 @@ import numpy as np
 import pytest
 
 from rfx import Box, Simulation
-from rfx.runners._rank import mesh_ranks
 from rfx.sources.sources import GaussianPulse, ModulatedGaussian
 from tests._stated_plan import stated_plan
 
@@ -396,7 +395,6 @@ def _f_distributed_nu_direct_pec():
 
 
 _SEAM_NX, _SEAM_NY, _SEAM_NZ = 8, 6, 6
-_SEAM_GHOST = 1
 
 
 def _seam_plates(axis, idx):
@@ -408,47 +406,35 @@ def _seam_plates(axis, idx):
     return m
 
 
-def _seam_slabs(gmask, n_devices, dtype, zero):
-    nx_per = _SEAM_NX // n_devices
-    nx_local = nx_per + 2 * _SEAM_GHOST
-    slabs = np.zeros((n_devices * nx_local, _SEAM_NY, _SEAM_NZ), dtype)
-    for d in range(n_devices):
-        lo, hi = d * nx_per, (d + 1) * nx_per
-        base = d * nx_local
-        slabs[base + _SEAM_GHOST:base + _SEAM_GHOST + nx_per] = gmask[lo:hi]
-        slabs[base] = gmask[lo - 1] if d > 0 else zero
-        slabs[base + nx_local - 1] = gmask[hi] if d < n_devices - 1 else zero
-    return slabs, nx_local
+def _slab_metal(gmask, n_devices=2):
+    """Unit E after the metal edges the slabs hand their step; ghost rows included."""
+    from types import SimpleNamespace
+
+    from jax.sharding import Mesh
+
+    from rfx.boundaries.pec import apply_pec_edges
+    from rfx.core.yee import init_state
+    from rfx.stepping.slab import Slab
+    from rfx.stepping.slab_setup import stage_pec
+
+    layout = Slab(_SEAM_NX, n_devices)
+    mesh = Mesh(np.asarray(jax.devices()[:n_devices]), ("x",))
+    grid = SimpleNamespace(shape=gmask.shape, nx=_SEAM_NX, ny=_SEAM_NY, nz=_SEAM_NZ)
+    edges = stage_pec(jnp.asarray(gmask), (), (), grid, layout, mesh)
+    one = jnp.ones(edges[0].shape, jnp.float32)
+    return apply_pec_edges(init_state(one.shape)._replace(ex=one, ey=one, ez=one), edges)
 
 
 def _f_distributed_nu_pec_mask_seam():
-    from jax.sharding import Mesh
+    from tests.unit.materials.test_occupancy_stage import step_occupancy_on_ones
 
-    from rfx.core.yee import init_state
-    from rfx.runners.distributed_nu import (
-        _apply_pec_mask_nu_shmap,
-    )
-
-    n_devices = 2
     xbar = np.zeros((_SEAM_NX, _SEAM_NY, _SEAM_NZ), bool)
     xbar[:, 2:4, 2:4] = True
     gmask = _seam_plates(2, [0, _SEAM_NZ - 1]) | xbar
-    hard_slabs, nx_local = _seam_slabs(gmask, n_devices, bool, False)
-    assert np.any(hard_slabs[nx_local - 1, 2:4, 2:4] & hard_slabs[nx_local, 2:4, 2:4]), (
-        "The sharded PEC bar must occupy both ghost rows across the shard seam.")
-    from tests.unit.materials.test_occupancy_stage import step_occupancy_on_ones
-    mesh = Mesh(np.asarray(jax.devices()[:n_devices]).reshape(n_devices),
-                ("x",))
-    shape = (n_devices * nx_local, _SEAM_NY, _SEAM_NZ)
-    state = init_state(shape)
-    one = jnp.ones(shape, jnp.float32)
-    live = state._replace(ex=one, ey=one, ez=one)
-    effective = step_occupancy_on_ones(gmask.astype(np.float32), n_devices)
-    return {
-        "hard": _apply_pec_mask_nu_shmap(live, jnp.asarray(hard_slabs), mesh,
-                                         n_devices, nx_local, ranks=mesh_ranks(mesh)),
-        "soft": live._replace(ex=effective.ex, ey=effective.ey, ez=effective.ez),
-    }
+    hard = _slab_metal(gmask)
+    effective = step_occupancy_on_ones(gmask.astype(np.float32), 2)
+    return {"hard": hard,
+            "soft": hard._replace(ex=effective.ex, ey=effective.ey, ez=effective.ez)}
 
 
 def _v2_body_mask(x_lo, x_hi):
@@ -458,34 +444,13 @@ def _v2_body_mask(x_lo, x_hi):
     return m
 
 
-def _f_distributed_v2_pec_body(gmask):
-    """The body fixtures stay kernel-level because re-capturing them through the public route would throw away their pre-move reference."""
-    from jax.sharding import Mesh
-
-    from rfx.core.yee import init_state
-    from rfx.runners.distributed_nu import _apply_pec_mask_nu_shmap
-
-    n_devices = 2
-    slabs, nx_local = _seam_slabs(gmask, n_devices, bool, False)
-    mesh = Mesh(np.asarray(jax.devices()[:n_devices]).reshape(n_devices),
-                ("x",))
-    shape = (n_devices * nx_local, _SEAM_NY, _SEAM_NZ)
-    state = init_state(shape)
-    one = jnp.ones(shape, jnp.float32)
-    live = state._replace(ex=one, ey=one, ez=one)
-    return {
-        "hard": _apply_pec_mask_nu_shmap(live, jnp.asarray(slabs), mesh,
-                                         n_devices, nx_local, ranks=mesh_ranks(mesh)),
-    }
-
-
 def _f_distributed_v2_pec_body_seam():
-    return _f_distributed_v2_pec_body(_v2_body_mask(3, 5))
+    return {"hard": _slab_metal(_v2_body_mask(3, 5))}
 
 
 def _f_distributed_v2_pec_body_interior():
     """The interior fixture is the control for isolating a seam-only regression."""
-    return _f_distributed_v2_pec_body(_v2_body_mask(1, 3))
+    return {"hard": _slab_metal(_v2_body_mask(1, 3))}
 
 
 def _subgrid_coarse_shadow_sim():
@@ -643,7 +608,7 @@ def _assert_snapshot_can_bind(fixture: str, snapshot: dict[str, np.ndarray]):
     Two checks: some E-field array carries a non-zero value, and a probe
     trace, where the observable has one, is not identically zero. H is
     deliberately exempt -- the ``distributed_nu_pec_mask_seam`` fixture
-    drives two PEC appliers over a state whose H is zero by construction,
+    applies metal to a state whose H is zero by construction,
     which is correct and not a dead instrument.
     """
     e_keys = [k for k in snapshot
@@ -742,45 +707,16 @@ _SHARED_HELPER_BINDINGS = (
      "_exchange_component_nu_shmap"),
     ("shard_stacked", "rfx.runners.distributed_nu", "shard_stacked"),
     ("shard_stacked", "rfx.runners.distributed_v2", "shard_stacked"),
-    ("shard_stacked_poles", "rfx.runners.distributed_nu",
-     "shard_stacked_poles"),
-    ("inject_sources_shmap", "rfx.runners.distributed_nu",
-     "inject_sources_shmap"),
-    ("inject_sources_shmap", "rfx.runners.distributed_v2",
-     "inject_sources_shmap"),
-    ("sample_probes_shmap", "rfx.runners.distributed_nu",
-     "sample_probes_shmap"),
-    ("sample_probes_shmap", "rfx.runners.distributed_v2",
-     "sample_probes_shmap"),
     ("_distributed_boundary_layers", "rfx.runners.distributed_v2", "_distributed_boundary_layers"),
     ("_distributed_boundary_layers", "rfx.runners.distributed_nu", "_distributed_boundary_layers"),
     ("split_array_x", "rfx.runners.distributed", "split_array_x"),
     ("split_array_x", "rfx.runners.distributed_v2", "split_array_x"),
     ("gather_array_x", "rfx.runners.distributed", "gather_array_x"),
     ("gather_array_x", "rfx.runners.distributed_v2", "gather_array_x"),
-    ("gather_final_field", "rfx.runners.distributed_nu", "gather_final_field"),
     ("gather_final_field", "rfx.runners.distributed_v2", "gather_final_field"),
     ("split_poles_x", "rfx.runners.distributed", "split_poles_x"),
-    ("apply_pec_face_shmap", "rfx.runners.distributed_v2",
-     "_apply_pec_shmap"),
-    ("apply_pec_face_shmap", "rfx.runners.distributed_nu",
-     "_apply_pec_face_nu_shmap"),
-    ("apply_pec_mask_shmap", "rfx.runners.distributed_nu",
-     "_apply_pec_mask_nu_shmap"),
-    ("apply_pec_mask_shmap", "rfx.runners.distributed_v2",
-     "apply_pec_mask_shmap"),
-    ("_update_h_local_nu", "rfx.runners.distributed_nu",
-     "_update_h_local_nu"),
-    ("_update_e_local_nu", "rfx.runners.distributed_nu",
-     "_update_e_local_nu"),
-    ("update_h_nu_shmap", "rfx.runners.distributed_nu", "update_h_nu_shmap"),
-    ("update_e_nu_shmap", "rfx.runners.distributed_nu", "update_e_nu_shmap"),
-    ("slab_e_component_materials", "rfx.runners.distributed_nu",
-     "slab_e_component_materials"),
     ("slab_e_component_materials", "rfx.runners.distributed_v2",
      "slab_e_component_materials"),
-    ("slab_e_materials_shmap", "rfx.runners.distributed_nu",
-     "slab_e_materials_shmap"),
     ("_split_state", "rfx.runners.distributed_v2", "_split_state"),
     ("_split_state", "rfx.runners.distributed", "_split_state"),
     ("_split_materials", "rfx.runners.distributed_v2", "_split_materials"),
@@ -797,17 +733,6 @@ _SHARED_HELPER_BINDINGS = (
     ("_split_lorentz_state", "rfx.runners.distributed_v2",
      "_split_lorentz_state"),
     ("_split_lorentz_state", "rfx.runners.distributed", "_split_lorentz_state"),
-    ("_update_h_local", "rfx.runners.distributed_v2", "_update_h_local"),
-    ("_update_h_local", "rfx.runners.distributed", "_update_h_local"),
-    ("_update_e_local", "rfx.runners.distributed", "_update_e_local"),
-    ("_update_e_debye_local", "rfx.runners.distributed",
-     "_update_e_debye_local"),
-    ("_update_e_lorentz_local", "rfx.runners.distributed",
-     "_update_e_lorentz_local"),
-    ("_update_e_local_with_dispersion", "rfx.runners.distributed_v2",
-     "_update_e_local_with_dispersion"),
-    ("_update_e_local_with_dispersion", "rfx.runners.distributed",
-     "_update_e_local_with_dispersion"),
 )
 
 
@@ -817,7 +742,6 @@ _SHARED_HELPER_BINDINGS = (
 )
 def test_shared_runner_helper_is_the_same_object_in_every_importer(
         shared, module, attr):
-    """The PEC cell-mask identity rows forbid v2 growing its own spelling of the four-incident-cell rule."""
     from rfx.runners import _distributed_common as common
 
     importer = importlib.import_module(module)

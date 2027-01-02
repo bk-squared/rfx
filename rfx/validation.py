@@ -42,6 +42,8 @@ class PortSMatrixObservable:
     freqs: np.ndarray
     port_names: tuple[str, ...]
     source: str = "port_smatrix"
+    wave_reader: str | None = None
+    wave_reader_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1067,7 +1069,8 @@ def _replay_msl_port_vi_dump(dump):
         d = feed_plane_factors(offsets, beta)
         s = d[:, None, :] * s * d[None, :, :]
     return PortSMatrixObservable(s_params=s, freqs=np.asarray(dump.freqs),
-                                port_names=tuple(dump.port_names), source="msl_vi_dump_" + expected)
+                                port_names=tuple(dump.port_names), source="msl_vi_dump_" + expected,
+                                wave_reader="voltage_current", wave_reader_reason="V/I dump lacks transverse fields")
 
 
 def replay_smatrix_from_port_vi_dump(dump: PortVIDump) -> PortSMatrixObservable:

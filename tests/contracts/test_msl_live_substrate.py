@@ -53,11 +53,20 @@ def test_reflection_and_slope_follow_the_live_substrate(graded):
         np.testing.assert_allclose(reverse, difference[1].real, atol=.01 * largest, rtol=0)
 
 
-def test_a_fixed_reference_line_compiles():
+def test_a_compiled_call_reads_the_mode_of_the_line_it_is_given():
+    readers = []
+
+    def read(eps):
+        result = _model(eps, reference=X).compute_msl_s_matrix(freqs=FREQS, n_steps=256)
+        readers.append(result.wave_reader)
+        return result.S[0, 0]
+
     with jax.enable_x64():
-        plain = np.asarray(_s11(X, reference=X))
-        compiled = np.asarray(jax.jit(lambda eps: _s11(eps, reference=X))(X))
-        np.testing.assert_allclose(compiled, plain, atol=1e-4 * np.abs(plain).max(), rtol=0)
+        compiled = jax.jit(read)
+        for eps in (X, 1.2 * X):
+            plain = np.asarray(read(eps))
+            np.testing.assert_allclose(compiled(eps), plain, atol=1e-4 * np.abs(plain).max(), rtol=0)
+        assert set(readers) == {"mode_overlap"}
 
 
 def test_a_launch_or_a_count_that_needs_a_plain_number_is_refused_by_name():

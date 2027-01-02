@@ -59,6 +59,15 @@ def test_boxes_follow_filled_cells_and_leave_the_gap_and_walls(graded):
     np.testing.assert_allclose(port[:, 2], [1, 1.5 if graded else 2])
 
 
+def test_a_backing_past_the_domain_fills_the_edges_of_the_layers():
+    sim = Simulation(5e9, (.02,) * 3, dx=.001, boundary="cpml", cpml_layers=4, snap="declared")
+    sim.add_material("glass", eps_r=4.)
+    sim.add(Box((.02, 0., 0.), (.028, .02, .02)), material="glass")
+    _feed(sim)
+    box, = _corners(emit_openems_script(design_to_dict(sim)), "AddBox")
+    np.testing.assert_allclose(box, [[20, -4, -4], [24, 24, 24]])
+
+
 @pytest.mark.parametrize("graded", [False, True])
 def test_conductor_cells_and_sheet_planes_reach_the_mesh_ends(graded):
     sim = _scene(graded)

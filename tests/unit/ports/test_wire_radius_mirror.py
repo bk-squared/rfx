@@ -36,8 +36,6 @@ def test_wire_first_return_and_material_partials(graded):
         assert grid.shape == (17, 13, 2)
 
         def drive(pair):
-            if graded:
-                return pin(pair).run(n_steps=2, compute_s_params=False).time_series[:, 0]
             x = jnp.arange(grid.shape[0])[:, None, None]
             mu = jnp.broadcast_to(jnp.where(x < 8, pair[0], pair[1]), grid.shape)
             return sim.forward(mu_r_override=mu, n_steps=2, checkpoint=False).time_series[:, 0]
@@ -51,6 +49,8 @@ def test_wire_first_return_and_material_partials(graded):
         e2 = e1 * (1 - g) / (1 + g) - derivative * (1 + 1/4)
         for pair in ([1., 4.], [4., 1.]):
             np.testing.assert_allclose(drive(pair), [e1, e2], rtol=1e-6)
-        if not graded:
-            grad = jax.grad(lambda pair: drive(pair)[1])(jnp.ones(2))
-            np.testing.assert_allclose(grad, [derivative, derivative], rtol=1e-6)
+            if graded:
+                declared = pin(pair).run(n_steps=2, compute_s_params=False).time_series[:, 0]
+                np.testing.assert_allclose(declared, [e1, e2], rtol=1e-6)
+        grad = jax.grad(lambda pair: drive(pair)[1])(jnp.ones(2))
+        np.testing.assert_allclose(grad, [derivative, derivative], rtol=1e-6)

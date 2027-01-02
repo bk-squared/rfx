@@ -77,8 +77,8 @@ def _host_probe_nodes(table):
     return tuple(nodes) if all(node is not None for node in nodes) else None
 
 
-def sample_table(owners, *, dtype):
-    """Compile channels in owner order, packing complete component planes."""
+def sample_table(owners, *, dtype, pack=True):
+    """Compile channels in owner order, packing complete component planes unless ``pack`` is false."""
     channels = tuple(c for o in owners for c in o.channels)
     terms, boxes = [], []
     for component in ('ex', 'ey', 'ez', 'hx', 'hy', 'hz'):
@@ -88,7 +88,7 @@ def sample_table(owners, *, dtype):
             selected = [n for n in channel.nodes if n.component == component]
             if selected and component[0].upper() != channel.kind:
                 raise ValueError(f'{channel.name}: {channel.kind} channel reads {component}')
-            packed, points = _box_terms(selected, component, channel_id, dtype)
+            packed, points = _box_terms(selected, component, channel_id, dtype) if pack else ((), selected)
             boxes.extend(packed)
             nodes.extend(points if packed else selected)
             ids.extend([channel_id] * len(points if packed else selected))
@@ -166,34 +166,47 @@ def project(state, table):
     return jnp.stack([jnp.asarray(0, state.ex.dtype) if v is None else v for v in values])
 
 
+def _physical_port_channels(owner):
+    return tuple(c for c in owner.channels if c.sample_stage == 'post-injection')
+
+
+def _checked_port_channels(owner, kind, mid, *, from_plan):
+    """Check the physical V/I layout before using a direct or planned owner."""
+    channels = _physical_port_channels(owner)
+    names = tuple(c.name for c in channels)
+    expected = ('V', 'I', 'V_port') if kind == 'wire' else ('V', 'I')
+    if names != expected:
+        label = 'plan channel order' if from_plan else 'channel order'
+        raise ValueError(f'{owner.id}: {label} {names}, expected {expected}')
+    actual = tuple((n.i, n.j, n.k) for n in channels[0].nodes)
+    if actual != (tuple(mid),):
+        label = 'plan' if from_plan else 'owner'
+        raise ValueError(f'{owner.id}: {label} midpoint {actual}, runner midpoint {tuple(mid)}')
+
+
+def _physical_port_table(owners, dtype):
+    from dataclasses import replace
+    return sample_table(tuple(replace(o, channels=_physical_port_channels(o)) for o in owners),
+                        dtype=dtype)
+
+
 def port_owners(grid, specs, *, nu, boundary):
     """Compile (component, live cells, kind, midpoint, port index) specs; pin record order."""
     from .ports import lumped_wire_owner
     sampled = []
-    for i, (component, live, kind, mid, port_id) in enumerate(specs):
+    for component, live, kind, mid, port_id in specs:
         owner = lumped_wire_owner(grid, component, live, nu=nu,
                     pmc_faces=boundary.pmc_faces, periodic=boundary.periodic,
                     port_id=port_id, kind=kind)
-        channels = tuple(c for c in owner.channels if c.sample_stage == 'post-injection')
-        names = tuple(c.name for c in channels)
-        expected = ('V', 'I', 'V_port') if kind == 'wire' else ('V', 'I')
-        if names != expected:
-            raise ValueError(f'{owner.id}: channel order {names}, expected {expected}')
-        nodes = channels[0].nodes
-        actual = tuple((n.i, n.j, n.k) for n in nodes)
-        if actual != (tuple(mid),):
-            raise ValueError(f'{owner.id}: owner midpoint {actual}, runner midpoint {tuple(mid)}')
+        _checked_port_channels(owner, kind, mid, from_plan=False)
         sampled.append(owner)
     return tuple(sampled)
 
 
 def port_table(grid, specs, *, nu, boundary, dtype):
     """Evaluate owners in order, retaining only completed-field channels."""
-    from dataclasses import replace
     owners = port_owners(grid, specs, nu=nu, boundary=boundary)
-    return sample_table(tuple(replace(o, channels=tuple(
-        c for c in o.channels if c.sample_stage == 'post-injection')) for o in owners),
-        dtype=dtype)
+    return _physical_port_table(owners, dtype)
 
 
 def plan_port_owners(plan, specs):
@@ -205,21 +218,18 @@ def plan_port_owners(plan, specs):
         if key not in owners:
             raise ValueError(f'{key}: the measurement plan has no owner for this port')
         owner = owners[key]
-        channels = tuple(c for c in owner.channels if c.sample_stage == 'post-injection')
-        names = tuple(c.name for c in channels)
-        expected = ('V', 'I', 'V_port') if kind == 'wire' else ('V', 'I')
-        if names != expected:
-            raise ValueError(f'{key}: plan channel order {names}, expected {expected}')
-        actual = tuple((n.i, n.j, n.k) for n in channels[0].nodes)
-        if actual != (tuple(mid),):
-            raise ValueError(f'{key}: plan midpoint {actual}, runner midpoint {tuple(mid)}')
+        _checked_port_channels(owner, kind, mid, from_plan=True)
         selected.append(owner)
     return tuple(selected)
 
 
+def line_owners(plan):
+    """The microstrip ports whose voltages and currents a calculator asked the step to sample."""
+    return tuple(o for o in plan.owners if o.kind == 'msl' and o.channels) if plan is not None else ()
+
+
 def plan_tables(plan, *, n_probes, port_specs, dtype):
     """Compile the step's probe and port tables from the attached plan's owners."""
-    from dataclasses import replace
     probes = tuple(o for o in plan.owners if o.kind in ('probe', 'identification'))
     if len(probes) != n_probes:
         raise ValueError(f'the measurement plan has {len(probes)} probe owners; '
@@ -228,7 +238,6 @@ def plan_tables(plan, *, n_probes, port_specs, dtype):
     coax = tuple(o for o in plan.owners if o.kind == 'coax' and o.channels)
     return dict(coax_table=sample_table(coax, dtype=dtype),
                 coax_freqs=coax[0].frequencies if coax else (),
+                msl_table=sample_table(line_owners(plan), dtype=jnp.result_type(dtype, jnp.float32), pack=False),
                 probe_table=sample_table(probes, dtype=dtype), port_owners=owners,
-                port_table=sample_table(tuple(replace(o, channels=tuple(
-                    c for c in o.channels if c.sample_stage == 'post-injection')) for o in owners),
-                    dtype=dtype))
+                port_table=_physical_port_table(owners, dtype))

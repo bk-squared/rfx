@@ -6,7 +6,9 @@
         "loc": null,
         "numbers": [],
         "severity": "warning",
-        "source": "_validate_cfg_no_sources"
+        "source": "_validate_cfg_no_sources",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

@@ -12,7 +12,9 @@
           -2.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "mesh_resolution",
@@ -25,7 +27,9 @@
           -2.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "mesh_resolution",
@@ -38,7 +42,9 @@
           -2.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "mesh_resolution",
@@ -48,7 +54,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "mesh_resolution",
@@ -58,7 +66,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "mesh_resolution",
@@ -68,7 +78,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "mesh_resolution",
@@ -78,7 +90,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "mesh_resolution",
@@ -88,7 +102,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "line_stub_behind_port",
@@ -109,7 +125,87 @@
           11.0
         ],
         "severity": "warning",
-        "source": "line_stub_findings"
+        "source": "line_stub_findings",
+        "subject_names": {
+          "msl_port[0]": "msl_0"
+        },
+        "values": {
+          "axis": {
+            "limit": null,
+            "unit": null,
+            "value": "x"
+          },
+          "band_hi_hz": {
+            "limit": null,
+            "unit": null,
+            "value": 16000000000.0
+          },
+          "band_lo_hz": {
+            "limit": null,
+            "unit": null,
+            "value": 0.0
+          },
+          "declared_overhang_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.0014999999999999996
+          },
+          "effective_length_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.0016215987901252685
+          },
+          "end_extension_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.00012159879012526888
+          },
+          "eps_eff": {
+            "limit": null,
+            "unit": null,
+            "value": 2.8326927491022724
+          },
+          "fifth_frequency_hz": {
+            "limit": null,
+            "unit": null,
+            "value": 137305384559.60086
+          },
+          "frequency_hz": {
+            "limit": null,
+            "unit": null,
+            "value": 27461076911.920174
+          },
+          "mismatch": {
+            "limit": null,
+            "unit": null,
+            "value": ""
+          },
+          "overhang_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.0014999999999999996
+          },
+          "port_name": {
+            "limit": null,
+            "unit": null,
+            "value": "msl_0"
+          },
+          "port_node_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.011000000000000001
+          },
+          "relation": {
+            "limit": null,
+            "unit": null,
+            "value": "outside the refusal interval for the band you read"
+          },
+          "third_frequency_hz": {
+            "limit": null,
+            "unit": null,
+            "value": 82383230735.76053
+          }
+        }
       },
       {
         "code": "lossless_q",
@@ -121,7 +217,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_lossless_resonator_in_absorber"
+        "source": "_validate_cfg_lossless_resonator_in_absorber",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_effective_size",
@@ -176,7 +274,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "off_lattice_design_edges",
@@ -235,7 +335,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "msl_port_geometry",
@@ -258,7 +360,77 @@
           32.0
         ],
         "severity": "warning",
-        "source": "_check_msl_port_geometry"
+        "source": "_check_msl_port_geometry",
+        "subject_names": {
+          "msl_port[0]": "msl_0"
+        },
+        "values": {
+          "conductor_gap_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.00030000000000000165
+          },
+          "declared_ground_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.02
+          },
+          "declared_trace_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.020300000000000002
+          },
+          "ground_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.02
+          },
+          "material_extent_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.00030000000000000003
+          },
+          "material_slots": {
+            "limit": null,
+            "unit": null,
+            "value": 3
+          },
+          "normal_axis": {
+            "limit": null,
+            "unit": null,
+            "value": "z"
+          },
+          "normal_intervals": {
+            "limit": null,
+            "unit": null,
+            "value": 3
+          },
+          "port_name": {
+            "limit": null,
+            "unit": null,
+            "value": "msl_0"
+          },
+          "recommended_cell_m": {
+            "limit": null,
+            "unit": null,
+            "value": 7.500000000000001e-05
+          },
+          "recommended_normal_intervals": {
+            "limit": null,
+            "unit": null,
+            "value": 4
+          },
+          "substrate_height_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.00030000000000000003
+          },
+          "trace_m": {
+            "limit": null,
+            "unit": null,
+            "value": 0.020300000000000002
+          }
+        }
       }
     ],
     "n_errors": 0,
@@ -272,7 +444,9 @@
         "loc": null,
         "numbers": [],
         "severity": "error",
-        "source": "preflight_sparameters"
+        "source": "preflight_sparameters",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 1,

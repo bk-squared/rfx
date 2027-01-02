@@ -8,7 +8,7 @@ import pytest
 from rfx.measurement.identification import ringdown_probes
 from rfx.ringdown import RingdownRun, _ringdown_probe_entries
 from tests._multi_device_scene import host_devices
-from tests._multidevice_ringdown import scene, record_length, evaluate, compare, legacy_step, BINS
+from tests._multidevice_ringdown import scene, record_length, evaluate, compare, SOFT_SOURCE, BINS
 
 pytestmark = pytest.mark.distributed
 
@@ -40,20 +40,18 @@ def expected_keys(sim, grid, identification):
 
 
 @pytest.mark.parametrize('entry', ['run', 'forward'])
-@pytest.mark.parametrize('path', ['graded', 'uniform', 'legacy'])
+@pytest.mark.parametrize('path', ['graded', 'uniform', 'soft_source', 'magnetic_wall'])
 def test_ordered_owner_join(path, entry, monkeypatch, record_property):
     devices = host_devices(2)
-    if path == 'legacy':
-        legacy_step(monkeypatch)
     sim, grid, spec, extra, seams = scene(path)
     n = record_length(path)
     plan = RingdownRun(sim, spec, lane='uniform' if path == 'uniform' else 'graded',
-                       grid=grid, n_steps=n, bins=BINS if path != 'legacy' else None)
+                       grid=grid, n_steps=n, bins=BINS if path not in SOFT_SOURCE else None)
     internal = expected_keys(sim, grid, extra)
     assert plan.probe_keys == internal
     expected = (extra[0], *internal)
     observed = []
-    from rfx.stepping import slab_wrap, slab_update
+    from rfx.stepping import slab_wrap
     original = slab_wrap.cut_probe_table
     def capture(table, layout, mesh):
         payload = original(table, layout, mesh)
@@ -75,18 +73,6 @@ def test_ordered_owner_join(path, entry, monkeypatch, record_property):
             observed.append((mapping, owners))
         return payload
     monkeypatch.setattr(slab_wrap, 'cut_probe_table', capture)
-    sample = slab_update.sample_probes_shmap
-    def capture_legacy(st, mesh, n_prb, local, owners, **kwargs):
-        if n_prb == len(expected):
-            nx_per = (grid.nx + len(devices) - 1) // len(devices)
-            mapping = {column: (component, (i-1+int(rank)*nx_per, j, k))
-                       for column, ((i, j, k, component), rank) in enumerate(zip(local, owners))}
-            assert kwargs['reduce_devices'] is False
-            observed.append((mapping, Counter({column: int(np.sum(np.arange(len(devices)) == owner))
-                                               for column, owner in enumerate(owners)})))
-        return sample(st, mesh, n_prb, local, owners, **kwargs)
-    from rfx.stepping import slab_graded_legacy_loop
-    monkeypatch.setattr(slab_graded_legacy_loop, 'sample_probes_shmap', capture_legacy)
     entries = _ringdown_probe_entries(grid, internal)
     def raw(selected):
         with ringdown_probes(sim._probes, entries, 'record contract'):
@@ -105,7 +91,7 @@ def test_ordered_owner_join(path, entry, monkeypatch, record_property):
         assert mapping == dict(enumerate(expected))
         assert owners == Counter({c: 1 for c in range(len(expected))})
     compare(one.time_series, multi.time_series, ulps=True)
-    if path != 'legacy':
+    if path not in SOFT_SOURCE:
         from rfx.ringdown import _rebuild_channels
         pms, e, h = plan._rebuild_inputs(one, np.asarray(one.time_series), 1)
         ref = _rebuild_channels(plan.lane, pms, e, h)

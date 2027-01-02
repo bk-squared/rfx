@@ -7,6 +7,28 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 
+from rfx._internal._uniform_specs import _nearest_divisor
+from rfx.stepping.scan import step_scan
+
+
+def segment_length(n_steps, segments):
+    """Steps in each of ``segments`` equal checkpoint segments of the record.
+
+    Both meshes read ``checkpoint_segments`` here: it must divide ``n_steps``.
+    """
+    count = int(segments)
+    if count < 1:
+        raise ValueError(
+            f"checkpoint_segments must be ≥ 1, got {segments}")
+    if n_steps % count != 0:
+        raise ValueError(
+            f"checkpoint_segments={count} does not divide n_steps={n_steps}; "
+            f"pick a divisor (e.g. K={_nearest_divisor(n_steps, count)} for "
+            f"≈ √n_steps memory). Padding is intentionally rejected "
+            f"because it would shift DFT accumulator integration windows."
+        )
+    return n_steps // count
+
 
 def effective_chunk(n, chunk):
     """The segment length a remat over ``n`` steps uses, or None (no remat).
@@ -65,7 +87,7 @@ def checkpoint_lengths(chunk):
     return lengths
 
 
-def segmented_scan(step_fn, carry, xs, chunk, scan=jax.lax.scan):
+def segmented_scan(step_fn, carry, xs, chunk, scan=step_scan):
     """Scan a pytree record in checkpointed chunks and a real partial tail.
 
     ``chunk`` is None, an int (one level), or a tuple of step counts,
@@ -76,7 +98,7 @@ def segmented_scan(step_fn, carry, xs, chunk, scan=jax.lax.scan):
     that the inner levels split again. The record is never padded.
 
     ``scan`` controls the outer scan, allowing callers to retain recording
-    hooks. Inner scans always use ``jax.lax.scan``. Inactive segmentation
+    hooks. Inner scans always use ``step_scan``. Inactive segmentation
     delegates directly to ``scan`` without adding a checkpoint wrapper.
     """
     if isinstance(chunk, tuple):
@@ -93,7 +115,7 @@ def segmented_scan(step_fn, carry, xs, chunk, scan=jax.lax.scan):
     )
 
     def segment_body(c, s):
-        return jax.lax.scan(step_fn, c, s)
+        return step_scan(step_fn, c, s)
 
     body = jax.checkpoint(segment_body)
     carry, ys = scan(body, carry, segments)
@@ -125,7 +147,7 @@ def _nested_scan(step_fn, carry, xs, lengths, scan):
     )
 
     def unit_body(c, s):
-        return _nested_scan(step_fn, c, s, rest, jax.lax.scan)
+        return _nested_scan(step_fn, c, s, rest, step_scan)
 
     body = jax.checkpoint(unit_body)
     carry, ys = scan(body, carry, segments)

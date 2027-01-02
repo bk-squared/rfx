@@ -14,7 +14,9 @@
           16.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_lumped_terminal_contact"
+        "source": "_validate_cfg_lumped_terminal_contact",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -34,7 +36,9 @@
           4.93
         ],
         "severity": "info",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "ad_memory",
@@ -45,7 +49,9 @@
           0.5
         ],
         "severity": "warning",
-        "source": null
+        "source": null,
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

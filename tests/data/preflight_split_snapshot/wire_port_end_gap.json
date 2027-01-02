@@ -19,7 +19,9 @@
           0.002
         ],
         "severity": "warning",
-        "source": "_validate_cfg_port_inside_pec"
+        "source": "_validate_cfg_port_inside_pec",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "pec_box_one_cell",
@@ -39,7 +41,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_pec_realization"
+        "source": "_validate_cfg_pec_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "wire_port_no_radius",
@@ -66,7 +70,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "preflight_wire_port_radius"
+        "source": "preflight_wire_port_radius",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

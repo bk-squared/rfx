@@ -36,6 +36,7 @@ def _volume_sigma(sim, product, label):
         mask = product.geometry_masks.get(id(entry))
         if mask is None:
             continue
+        mask = jnp.asarray(mask)
         material = sim._resolve_material(entry.material_name)
         value = material.sigma if entry.material_name == label else 0
         cells = jnp.where(mask, value, cells)

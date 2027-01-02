@@ -104,11 +104,12 @@ def test_c5_graded_fringe_is_not_fed():
     preview = C.preview_port_stages(sim, root)
     from rfx.realized_geometry import _node_arrays
     _, nodes = _node_arrays(sim, root.grid, True)
-    fringe = [edge for _, component, edge in preview.released_port_edges
-              if component == 'ez' and .005-1e-12 <= nodes[1][edge[1]] <= .0055+1e-12]
-    assert fringe, 'fixture must actually intersect published Laplace fringe edges'
-    fed = C.port_fed_nodes(sim, root)
-    assert not any(fed[edge] for edge in fringe)
+    released = {edge[1] for _, component, edge in preview.released_port_edges if component == 'ez'}
+    y = np.asarray(nodes[1])
+    assert released == set(np.flatnonzero((y >= .00325-1e-12) & (y <= .00475+1e-12)))
+    fringe = np.flatnonzero((y >= .005-1e-12) & (y <= .0055+1e-12))
+    assert len(fringe) == 3
+    assert not np.any(np.asarray(C.port_fed_nodes(sim, root))[:, fringe, :])
     span = root.sheets[1].solved_spans[0]
     assert (span.free_lo, span.free_hi) == (True, True)
     assert span.lo == pytest.approx(.0035 - EDGE*.00025)

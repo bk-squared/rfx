@@ -69,10 +69,6 @@ KERNEL_CALLERS = {
 
 
 FIELD_STEPPERS = {
-    "rfx/stepping/slab_update.py:update_h_nu_shmap": "internal to run_distributed_nu, fwd_distributed_nu",
-    "rfx/stepping/slab_update.py:update_e_nu_shmap": "internal to run_distributed_nu, fwd_distributed_nu",
-    "rfx/stepping/slab_update.py:_update_e_local_with_dispersion":
-        "internal to run_distributed, run_distributed_nu, fwd_distributed_nu",
     "rfx/stepping/uniform_setup.py:_update_e_with_optional_dispersion":
         "internal to run_uniform, fwd_uniform, s_matrix_scan, mixed_s_matrix, topology_optimize, "
         "waveguide_s_matrix, coaxial_line_reflection, coaxial_two_port, coax_msl_transition, material_fit",
@@ -83,7 +79,10 @@ FIELD_STEPPERS = {
         "waveguide_s_matrix, coaxial_line_reflection, coaxial_two_port, coax_msl_transition, material_fit, vmap_sweep_batched, "
         "run_distributed, fwd_distributed",
 
-    "rfx/stepping/graded.py:make_graded_step": "internal to run_nonuniform, fwd_nonuniform",
+    "rfx/stepping/graded.py:make_graded_step": "internal to run_nonuniform, fwd_nonuniform, run_distributed_nu, fwd_distributed_nu",
+    "rfx/stepping/yee.py:update_h_nu": "internal to run_nonuniform, fwd_nonuniform, run_distributed_nu, fwd_distributed_nu",
+    "rfx/stepping/yee.py:update_e_nu": "internal to run_nonuniform, fwd_nonuniform, run_distributed_nu, fwd_distributed_nu",
+    "rfx/stepping/yee.py:update_e_nu_aniso": "internal to run_nonuniform, fwd_nonuniform",
     "rfx/stepping/subgrid_disjoint.py:_yee_step": "internal to run_subgridded",
     "rfx/stepping/subgrid_disjoint.py:_yee_h_step": "internal to run_subgridded",
     "rfx/stepping/subgrid_disjoint.py:_yee_e_step": "internal to run_subgridded",
@@ -110,8 +109,7 @@ _KERNEL_FILES = {"rfx/simulation.py", "rfx/stepping/uniform_loop.py"}
 _FIELD_UPDATES = {
     "update_e", "update_h", "update_e_nu", "update_h_nu", "update_he_fast",
     "update_e_fast", "update_h_fast", "update_e_aniso", "update_e_aniso_inv",
-    "update_e_nu_aniso", "_update_e_local", "_update_h_local",
-    "_update_e_local_nu", "_update_e_local_nu_small_loss", "_update_h_local_nu",
+    "update_e_nu_aniso",
 }
 
 

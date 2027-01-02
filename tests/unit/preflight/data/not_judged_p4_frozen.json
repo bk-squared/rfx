@@ -39,7 +39,9 @@
         "source": "_validate_mesh_quality",
         "subjects": [
           "geometry[0]"
-        ]
+        ],
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "mesh_resolution",
@@ -78,7 +80,9 @@
         "source": "_validate_mesh_quality",
         "subjects": [
           "geometry[0]"
-        ]
+        ],
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "mesh_resolution",
@@ -117,7 +121,9 @@
         "source": "_validate_mesh_quality",
         "subjects": [
           "geometry[0]"
-        ]
+        ],
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "no_sources",
@@ -127,7 +133,9 @@
         "scope": "model",
         "severity": "warning",
         "source": "_validate_cfg_no_sources",
-        "subjects": []
+        "subjects": [],
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "lossless_q",
@@ -166,7 +174,9 @@
         "source": "_validate_cfg_lossless_resonator_in_absorber",
         "subjects": [
           "geometry[0]"
-        ]
+        ],
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "thin_absorber",
@@ -203,7 +213,9 @@
         "scope": "place",
         "severity": "warning",
         "source": "_validate_cfg_thin_absorber",
-        "subjects": []
+        "subjects": [],
+        "subject_names": {},
+        "values": {}
       }
     ],
     "thin_absorber_wire_port": [
@@ -242,7 +254,9 @@
         "scope": "place",
         "severity": "warning",
         "source": "_validate_cfg_thin_absorber",
-        "subjects": []
+        "subjects": [],
+        "subject_names": {},
+        "values": {}
       }
     ],
     "vacuum_without_source": [
@@ -254,7 +268,9 @@
         "scope": "model",
         "severity": "warning",
         "source": "_validate_cfg_no_sources",
-        "subjects": []
+        "subjects": [],
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "thin_absorber",
@@ -291,7 +307,9 @@
         "scope": "place",
         "severity": "warning",
         "source": "_validate_cfg_thin_absorber",
-        "subjects": []
+        "subjects": [],
+        "subject_names": {},
+        "values": {}
       }
     ]
   }

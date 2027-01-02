@@ -7,7 +7,6 @@ built once before the time loop.
 from rfx._internal._precision import resolve_coefficient_dtype
 
 from rfx.errors import RfxRefusal, RfxUnsupported
-from functools import partial
 
 import jax
 import jax.numpy as jnp
@@ -185,27 +184,6 @@ def publish_occupancy(materials, occupancy, *, dtype=jnp.float32,
         sheet_edge_masks=static, released_cells=released_cells,
         shape=materials.eps_r.shape, design=design, view=view)
     return materials._replace(edge_keep=keep)
-
-
-def publish_slab_occupancy(materials, cut_occupancy, mesh):
-    """Form each slab's factors locally, reading only its low occupancy ghost.
-
-    Owned rows are the contract. Both published ghost rows are inert ones;
-    the consumer still leaves ghosts untouched and refills E after weighting.
-    There is no whole-domain weight construction or gather on this route.
-    """
-    if cut_occupancy is None:
-        return materials._replace(edge_keep=None)
-    from jax.sharding import PartitionSpec as P
-
-    @partial(jax.shard_map, mesh=mesh, in_specs=P('x'),
-             out_specs=(P('x'), P('x'), P('x')), check_vma=False)
-    def local(cells):
-        keep = build_edge_keep(cells[:-1], dtype=jnp.float32)
-        return tuple(jnp.concatenate((jnp.ones_like(k[:1]), k[1:],
-                                       jnp.ones_like(k[:1])), axis=0)
-                     for k in keep)
-    return materials._replace(edge_keep=local(cut_occupancy))
 
 
 def occupancy_from_design(shape, window, values, *, dtype):

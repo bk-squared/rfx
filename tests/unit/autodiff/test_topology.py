@@ -625,6 +625,78 @@ def test_filter_preserves_constant_at_boundary(shape):
     np.testing.assert_allclose(filtered, 0.6, rtol=1e-6, atol=1e-6)
 
 
+@pytest.mark.parametrize("shape,periodic", [
+    ((12, 5, 3), (True, False, False)), ((4, 6, 3), (True, True, False)), ((1, 2, 6), (True, True, False)),
+    ((7, 5), (False, True))])
+@pytest.mark.parametrize("radius", [0.7, 2.5, 4.2])
+def test_a_filter_over_a_whole_period_is_that_of_the_repeated_layout(shape, periodic, radius):
+    """Also where the filter is wider than the period (#3970)."""
+    rho = jnp.asarray(np.random.default_rng(3).random(shape), dtype=jnp.float32)
+    copies = tuple(11 if flag else 1 for flag in periodic)
+    middle = tuple(slice(5 * n, 6 * n) if flag else slice(None) for flag, n in zip(periodic, shape))
+    repeated = apply_density_filter(jnp.tile(rho, copies), radius)[middle]
+    np.testing.assert_allclose(apply_density_filter(rho, radius, periodic=periodic), repeated, atol=2e-6)
+
+
+@pytest.mark.parametrize("periodic", [(0,), (0, 1), (True,), (True, False, False)])
+def test_a_filter_takes_one_flag_per_axis(periodic):
+    with pytest.raises(ValueError, match="one True or False per axis of a layout, 2 here"):
+        apply_density_filter(jnp.ones((4, 4)), 2.0, periodic=periodic)
+
+
+@pytest.mark.parametrize("across", [12, 6], ids=["whole_period", "half_period"])
+def test_a_line_at_a_periodic_face_is_filtered_like_one_inside(across):
+    """The y side of the region fills the period or half of it; only a whole period goes on across the seam (#3970)."""
+    from rfx.api import Simulation
+    from rfx.boundaries.spec import BoundarySpec
+
+    dx = 1e-3
+    sim = Simulation(freq_max=10e9, domain=(12 * dx, 12 * dx, 20 * dx), dx=dx, cpml_layers=4,
+                     boundary=BoundarySpec(x="periodic", y="periodic", z="cpml"))
+    region = TopologyDesignRegion(corner_lo=(0., 0., 9 * dx), corner_hi=(12 * dx, across * dx, 11 * dx),
+                                  material_bg="air", material_fg="fr4", filter_radius=2.5 * dx)
+
+    def design(rho):
+        return topology_optimize(sim, region, lambda result: 0.0, n_iterations=0, init_density=rho,
+                                 skip_preflight=True, verbose=False)
+
+    shape = design(None).density.shape
+    assert shape[0] == 12 and (shape[1] == 12) == (across == 12)
+    inside, face = (jnp.zeros(shape).at[place].set(1.) for place in (6, 0))
+    for name in ("density_projected", "eps_design"):
+        got, moved = getattr(design(face), name), jnp.roll(getattr(design(inside), name), -6, axis=0)
+        np.testing.assert_allclose(got, moved, rtol=1e-6)
+    lines = [design(jnp.zeros(shape).at[:, place].set(1.)).density_projected[0, :, 0] for place in (0, 3)]
+    if across == 12:
+        np.testing.assert_allclose(lines[0], jnp.roll(lines[1], -3), rtol=1e-6)
+    else:
+        assert lines[0][0] > 1.2 * lines[1][3] and lines[0][-1] == 0
+
+
+def test_the_optimizer_works_on_the_design_that_it_returns_across_a_periodic_face():
+    """A scene moved by half a period gives the same losses and the moved design (#3970)."""
+    from rfx.api import Simulation
+    from rfx.boundaries.spec import BoundarySpec
+
+    dx = 1e-3
+    region = TopologyDesignRegion(corner_lo=(0., 0., 9 * dx), corner_hi=(12 * dx, 12 * dx, 11 * dx),
+                                  material_bg="air", material_fg="fr4", filter_radius=2.5 * dx)
+
+    def optimize(shift):
+        sim = Simulation(freq_max=10e9, domain=(12 * dx, 12 * dx, 20 * dx), dx=dx, cpml_layers=4,
+                         boundary=BoundarySpec(x="periodic", y="periodic", z="cpml"))
+        sim.add_source(((5 + shift) % 12 * dx, 4 * dx, 6 * dx), "ez")
+        sim.add_probe(((7 + shift) % 12 * dx, 5 * dx, 14 * dx), "ez")
+        line = jnp.full((12, 12, 3), .2).at[(6 + shift) % 12].set(.9)
+        return topology_optimize(sim, region, lambda result: jnp.sum(result.time_series ** 2), n_iterations=3,
+                                 init_density=line, skip_preflight=True, verbose=False)
+
+    inside, face = optimize(0), optimize(6)
+    np.testing.assert_allclose(face.history, inside.history, rtol=1e-4)
+    np.testing.assert_allclose(face.density, jnp.roll(inside.density, 6, axis=0), atol=1e-4)
+    np.testing.assert_allclose(face.eps_design, jnp.roll(inside.eps_design, 6, axis=0), rtol=1e-4)
+
+
 @pytest.mark.parametrize("boundary", ["pec", "cpml", "z_pec_lo"])
 def test_topology_design_clamps_to_physical_faces(boundary):
     from rfx.api import Simulation

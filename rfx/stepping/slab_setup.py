@@ -12,6 +12,7 @@ import numpy as np
 from jax.sharding import NamedSharding, PartitionSpec as P
 
 from rfx.errors import RfxRefusal
+from rfx.core.drives import stored_samples
 from rfx.core.yee import FDTDState
 from rfx.model.materials import (ComponentCells, realize_components, kernel_materials)
 from rfx.model.terminal_readback import active_terminal_preparation
@@ -41,6 +42,23 @@ def stage_x_widths(grid, rows, mesh):
         xp = jnp if isinstance(widths, jax.core.Tracer) else np
         widths = xp.concatenate((widths, widths[-1:]))
     return stack_and_place(widths, rows, mesh)
+
+
+def single_precision(*inputs):
+    """Whether every real array is float32, the precision the staged width fractions have."""
+    return all(leaf.dtype == jnp.float32 for leaf in jax.tree.leaves(inputs)
+               if hasattr(leaf, 'dtype') and jnp.issubdtype(leaf.dtype, jnp.floating))
+
+
+def stage_x_fractions(grid, rows, mesh, *, wall):
+    """Give each slab its rows of the x width fractions divided on the host, or None for traced widths."""
+    from rfx.core.yee import host_width_fractions
+    if not hasattr(grid, 'dx_arr') or isinstance(grid.dx_arr, jax.core.Tracer):
+        return None
+    widths = np.asarray(grid.dx_arr)
+    if widths.shape[0] == grid.shape[0] - 1:
+        widths = np.concatenate((widths, widths[-1:]))
+    return stack_and_place(host_width_fractions(widths, wall=wall), rows, mesh)
 
 
 @lru_cache(maxsize=128)
@@ -87,7 +105,7 @@ def slab_drive_columns(materials, debye, lorentz, sources, volumes, dt, layout, 
         materials.components.eps_update, materials.components.sigma_update, materials.edge_keep, cb)
     on, b = (None, None) if sheet is None else _drive_inputs_map(mesh, cells)(ranks, *sheet, None, None)[:2]
     scalar_cells = tuple((0, (n, 0, 0)) for n in range(len(sources)))
-    samples = jnp.stack([jnp.asarray(s.waveform) for s in sources], axis=-1)
+    samples = jnp.stack([jnp.asarray(stored_samples(s.waveform)) for s in sources], axis=-1)
     samples = place(samples, NamedSharding(mesh, P()))
     volumes = jax.tree.map(lambda a: place(a, NamedSharding(mesh, P()))
                            if isinstance(a, (jax.Array, jax.core.Tracer, np.ndarray)) else a,
@@ -371,17 +389,19 @@ def _publish_materials(products, layout, mesh, device):
 
 def realize_materials(materials, grid, layout, mesh, occupancy=None, *, cpml=False,
                       debye=False, lorentz=False, _material_inputs=(), uniform=False):
-    """Realize uniform materials per slab; retain graded host staging.
+    """Realize materials per slab; form graded dispersive or float64 materials on the host.
 
-    Uniform callers always use the per-slab producer. Graded concrete inputs
-    may use whole CPU host products. Traced or non-addressable inputs and
-    multi-process meshes retain the per-slab producer; a missing CPU backend
-    also retains it, with one RuntimeWarning per process. Whole-grid host arrays
-    live during formation. Fresh-process macOS measurements (ru_maxrss in
-    bytes), with occupancy and CPML operands, including compilation and cut
-    placement but no time steps: peak RSS increments were 2289.13 B/cell at
-    44,361 cells and 661.85 B/cell at 255,915 cells. The two-size incremental
-    slope was 320.63 B/cell, measured as (peak2 - peak1)/(cells2 - cells1).
+    Each device forms its own cells, on uniform grids always and on graded grids
+    with float32 materials and no poles. There the edge mean has one bit pattern
+    in every compile context and its width fractions are divided on the host, so
+    the split changes no bit of it. Concrete graded inputs with poles use whole
+    CPU host products, because their coefficients hold more divisions, and so do
+    float64 cells, whose mean has no such bit pattern. Traced or non-addressable inputs and
+    multi-process meshes stay per slab; so does a missing CPU backend, with one
+    RuntimeWarning per process. On the host route whole-grid arrays live during
+    formation: fresh-process macOS peak RSS rose by 2289.13 B/cell at 44,361
+    cells and 661.85 B/cell at 255,915 cells, compilation and cut placement
+    included, no time steps.
     """
     from rfx.model.occupancy import with_edge_keep
     from rfx.stepping.absorber import graded_cpml_operands
@@ -389,7 +409,8 @@ def realize_materials(materials, grid, layout, mesh, occupancy=None, *, cpml=Fal
         materials = materials.pop()
     refuse_slab_cells(materials, grid, layout, mesh)
     device = None
-    if not uniform:
+    single = single_precision(materials)
+    if not uniform and (debye or lorentz or not single):
         device, _ = _material_host_device(materials, occupancy, _material_inputs, grid, mesh=mesh)
     inputs = input_materials(materials, layout, mesh)
     occ = uniform_from_cut(occupancy, layout, mesh, outside=0)
@@ -397,8 +418,8 @@ def realize_materials(materials, grid, layout, mesh, occupancy=None, *, cpml=Fal
     from rfx.geometry.rasterize_grid import unpadded_high_walls
     high_wall = unpadded_high_walls(grid)
 
-    def local(cells, index, occupancy, widths):
-        view = None if index is None else UniformSlabView(index, grid, {'x_widths': widths})
+    def local(cells, index, occupancy, widths, fractions=None):
+        view = None if index is None else UniformSlabView(index, grid, {'x_widths': widths, 'x_fractions': fractions})
         components = realize_components(cells, model_grid, periodic=(False,) * 3,
                                         high_wall=high_wall, view=view)
         cells = cells._replace(components=components)
@@ -413,7 +434,8 @@ def realize_materials(materials, grid, layout, mesh, occupancy=None, *, cpml=Fal
         rows = uniform_slab_rows(layout)
         indices = place(jnp.asarray(rows.indices), NamedSharding(mesh, P('x')))
         widths = stage_x_widths(grid, rows, mesh)
-        staged, inverse, loss = uniform_apply(local, inputs, indices, occ, widths,
+        fractions = stage_x_fractions(grid, rows, mesh, wall=high_wall[0]) if single else None
+        staged, inverse, loss = uniform_apply(local, inputs, indices, occ, widths, fractions,
                                               mesh=mesh, row_count=layout.nx_local + 1)
     kept = staged if active_terminal_preparation() is not None else kernel_materials(staged)
     products = [kept, inverse, loss]
@@ -511,9 +533,8 @@ def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_s
 def _stage_judged_poles(materials, dt, spec, grid, layout, mesh, family, *, debye_spec, uniform):
     from rfx.model.pole_stability import (pole_set_extremes, combine_pole_extremes, loaded_cells,
                                          judge_pole_sets, courant_budget)
-    from rfx.materials.debye import debye_e_coeffs, DebyeState
-    from rfx.materials.lorentz import lorentz_e_coeffs, LorentzState
-    from rfx.core.yee import ade_state_dtype
+    from rfx.materials.debye import debye_e_coeffs
+    from rfx.materials.lorentz import lorentz_e_coeffs
     device, _ = _material_host_device(materials, spec, debye_spec, grid, mesh=mesh)
     poles, masks = spec
     if device is None:
@@ -560,6 +581,13 @@ def _stage_judged_poles(materials, dt, spec, grid, layout, mesh, family, *, deby
                             grid_kind=type(grid).__name__, in_program=mesh.devices.size < 2)
     if uniform and materials.wire_factors is None:
         return _uniform_dispersion(inputs, dt, poles, masks, grid, layout, mesh, family)
+    from rfx.geometry.rasterize_grid import unpadded_high_walls
+    from rfx.model.pole_support import PoleBox, coefficient_box, mask_support
+    from rfx.stepping.slab import cut_pole_coeffs, slab_box
+    box = mask_support(grid.shape, masks, high_wall=unpadded_high_walls(grid))
+    held = None if coefficient_box(box) is None else coefficient_box(slab_box(box, layout))
+    view_box = None if held is None else PoleBox(
+        (tuple(x + 1 for x in held.bounds[0]), *held.bounds[1:]), (layout.nx_local + 1, *held.domain_shape[1:]))
     spatial = ('loss', 'cb') if family == 'debye' else ('loss', 'cb', 'cc')
     model_grid = _host_arrays(grid) if device is not None else grid
     def local(cells, index, masks, widths):
@@ -568,40 +596,50 @@ def _stage_judged_poles(materials, dt, spec, grid, layout, mesh, family, *, deby
         specs = dict(debye_spec=None, lorentz_spec=None)
         specs[family + '_spec'] = (poles, masks)
         c = realize_components(ComponentCells(cells, **specs), model_grid,
-                                periodic=(False,) * 3, view=view)
-        terms = getattr(c, family).coefficients
+                                periodic=(False,) * 3, view=view, pole_box=None if view is None else view_box)
+        realized = getattr(c, family)
+        terms = realized.coefficients
         edges = (c.eps_update, c.sigma_update)
         build = debye_e_coeffs if family == 'debye' else lorentz_e_coeffs
-        coeffs = build(edges, dt, *terms)
-        return type(coeffs)(*(value if name in spatial else
+        coeffs = build(edges, dt, *(*terms, coefficient_box(realized.box)))
+        if view is None and coeffs.box is not None:
+            return coeffs
+        return type(coeffs)(*(value if name in (*spatial, 'box') else
             jax.tree.map(lambda a: jnp.moveaxis(a, 1, 0), value)
             for name, value in zip(coeffs._fields, coeffs)))
     if device is not None:
         poles, dt = _host_arrays((poles, dt))
         coeffs = _host_products(local, device, _whole_material_rows(inputs, layout),
                                 None, _whole_material_rows(masks, layout), None)
+        if coeffs.box is not None:
+            coeffs = cut_pole_coeffs(coeffs, layout, family, dt=dt, mesh=mesh)
+            return coeffs, _zero_state(family, len(poles), layout, grid, mesh, box)
         def publish(a, name):
             a = cut(a, layout, family + '_' + name, dt=dt, mesh=mesh)
             if name not in spatial:
                 a = _pole_first_map(mesh)(a)
             return a
-        coeffs = type(coeffs)(*(jax.tree.map(lambda a: publish(a, name), value)
+        coeffs = type(coeffs)(*(value if name == 'box' else jax.tree.map(lambda a: publish(a, name), value)
             for name, value in zip(coeffs._fields, coeffs)))
     else:
         widths = stage_x_widths(grid, rows, mesh)
-        coeffs = uniform_apply(local, inputs, indices, staged_masks, widths, mesh=mesh, row_count=layout.nx_local + 1)
-        coeffs = type(coeffs)(*(jax.tree.map(
-            lambda a: product_rows(a, layout, mesh, family + '_' + name,
-                dt=dt, pole_rows=name not in spatial), value)
+        coeffs = uniform_apply(local, inputs, indices, staged_masks, widths, mesh=mesh, row_count=(layout.nx_local + 1,) if held is None else (layout.nx_local + 1, held.shape[0]))
+        coeffs = type(coeffs)(*(held if name == 'box' else jax.tree.map(
+            lambda a: product_rows(a, layout, mesh, family + '_' + name, dt=dt,
+                pole_rows=name not in spatial, box=None if name in spatial else held,
+                reach=None if name in spatial or held is None else box.bounds[0]), value)
             for name, value in zip(coeffs._fields, coeffs)))
-    from rfx.geometry.rasterize_grid import unpadded_high_walls
-    from rfx.model.pole_support import mask_support
+    return coeffs, _zero_state(family, len(poles), layout, grid, mesh, box)
+
+
+def _zero_state(family, n_poles, layout, grid, mesh, box):
+    from rfx.core.yee import ade_state_dtype
+    from rfx.materials.debye import DebyeState
+    from rfx.materials.lorentz import LorentzState
     from rfx.stepping.slab import slab_box
-    box = mask_support(grid.shape, masks, high_wall=unpadded_high_walls(grid))
-    state = zero_pole_state(DebyeState if family == 'debye' else LorentzState,
-        len(poles), layout, tuple(grid.shape[1:]), mesh=mesh, dtype=ade_state_dtype(jnp.float32), kind=family + '_state',
+    return zero_pole_state(DebyeState if family == 'debye' else LorentzState,
+        n_poles, layout, tuple(grid.shape[1:]), mesh=mesh, dtype=ade_state_dtype(jnp.float32), kind=family + '_state',
         box=slab_box(box, layout))
-    return coeffs, state
 
 
 def finish(invariants, carry, layout, mesh, *, waveforms, dt=None):
@@ -621,13 +659,12 @@ def finish(invariants, carry, layout, mesh, *, waveforms, dt=None):
 def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
                 pec_mask=None, occupancy=None, debye=None, lorentz=None,
                 cpml=False, cpml_state=None, emit_time_series=True, material_drive=None, port_plan=None,
-                rlc_metas=(), sheet_impedance=None, measurement=None):
+                rlc_metas=(), sheet_impedance=None, measurement=None, pmc_faces=None):
     """Build the wrapped setup without a whole-domain _build_nu_scan.
 
+    ``pmc_faces`` None reads the grid's own. Without an absorber every other face is PEC.
     Native x-face absorber records retain the full one-device depth on every rank."""
-    if getattr(grid, "pmc_faces", None):
-        from rfx.errors import RfxUnsupported
-        raise RfxUnsupported("the wrapped graded step does not support PMC faces")
+    pmc_faces = frozenset((getattr(grid, "pmc_faces", None) if pmc_faces is None else pmc_faces) or ())
     from rfx.boundaries.setup import nonuniform_boundaries
     from rfx.boundaries.axes import resolve_cpml_axes
     from rfx.stepping.absorber import apply_cpml_h, apply_cpml_e_step
@@ -641,7 +678,9 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
         sheet_impedance, grid, resolve_cpml_axes(grid))
     sheet_impedance = cut_sheets(sheet_impedance, layout, mesh)
     pole_inputs = (None if debye is None else debye[0], None if lorentz is None else lorentz[0])
-    device, reason = _material_host_device(materials, occupancy, pole_inputs, grid, mesh=mesh)
+    per_slab = debye is None and lorentz is None and single_precision(materials)
+    device, reason = ((None, 'float32 materials without poles') if per_slab else
+                      _material_host_device(materials, occupancy, pole_inputs, grid, mesh=mesh))
     staged, inverse, loss = realize_materials(materials, grid, layout, mesh, occupancy,
         cpml=cpml and (debye is not None or lorentz is not None),
         debye=debye is not None, lorentz=lorentz is not None, _material_inputs=pole_inputs)
@@ -657,7 +696,7 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
             fields = ('relax', 'beta') if i == 0 else ('damping', 'restoring', 'c')
             terms = [getattr(coeffs, name) for name in fields]
             def local(eps, sigma, *terms):
-                return (debye_e_coeffs if i == 0 else lorentz_e_coeffs)((eps, sigma), grid.dt, *terms)
+                return (debye_e_coeffs if i == 0 else lorentz_e_coeffs)((eps, sigma), grid.dt, *(*terms, coeffs.box))
             def stage(eps, sigma, *terms):
                 arrays = jax.tree.map(lambda a: a.reshape((mesh.size, -1) + a.shape[1:]),
                                       (eps, sigma, *terms))
@@ -684,9 +723,9 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
                                grid.dt, layout, mesh, n_steps, sheet=sheet_law)
     kernel = kernel_materials(staged, electric=not (debye or lorentz))
     del staged
-    faces = None if cpml else {f'{a}_{s}' for a in 'xyz' for s in ('lo', 'hi')}
+    faces = None if cpml else {f'{a}_{s}' for a in 'xyz' for s in ('lo', 'hi')} - pmc_faces
     (use_cpml, params, psi, cpml_grid, axes, curl_boundary, pec_faces, pmc_faces, use_pmc) = nonuniform_boundaries(
-        grid, resolve_cpml_axes(grid, None if cpml else ''), faces, frozenset())
+        grid, resolve_cpml_axes(grid, None if cpml else ''), faces, pmc_faces)
     zeros = jnp.zeros((layout.n_devices * layout.nx_local,) + tuple(grid.shape[1:]),
                        dtype=jnp.float32, device=NamedSharding(mesh, P('x')))
     carry = dict(fdtd=FDTDState(*(zeros for _ in range(6)), step=jnp.asarray(0, dtype=jnp.int32)))

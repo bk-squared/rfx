@@ -15,7 +15,9 @@
           17.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "mesh_resolution",
@@ -31,7 +33,9 @@
           17.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "mesh_resolution",
@@ -47,7 +51,9 @@
           17.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "lossless_q",
@@ -59,7 +65,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_lossless_resonator_in_absorber"
+        "source": "_validate_cfg_lossless_resonator_in_absorber",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "waveguide_reference_plane",
@@ -70,7 +78,11 @@
           25.4
         ],
         "severity": "warning",
-        "source": "_validate_cfg_waveguide_reference_plane"
+        "source": "_validate_cfg_waveguide_reference_plane",
+        "subject_names": {
+          "waveguide_port[0]": "left"
+        },
+        "values": {}
       },
       {
         "code": "waveguide_port_obstacle_before_reference",
@@ -85,7 +97,11 @@
           3.0
         ],
         "severity": "error",
-        "source": "_validate_cfg_waveguide_port_span"
+        "source": "_validate_cfg_waveguide_port_span",
+        "subject_names": {
+          "waveguide_port[0]": "left"
+        },
+        "values": {}
       }
     ],
     "n_errors": 1,

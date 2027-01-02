@@ -185,6 +185,8 @@ cell, `λ` the free-space wavelength, and `e1` and `e2` the relative
 permittivities on the two sides. With square cells each such edge lies 0.33 to
 0.36 cell out up to `s` = 0.1, about 0.30 at 0.4 and 0.24 at 1.1 (strips at normal
 incidence, 10 to 1000 ohm per square, cells up to 1/75 of the wavelength).
+[Straight-edged resistive films](/rfx/model/conductors/#straight-edged-resistive-films)
+shows where to put the mesh lines instead.
 A film that metal or a port joins conducts over the
 squares it covers, so put mesh nodes on its edges.
 
@@ -380,7 +382,7 @@ not bend where the cell size changes.
 | DFT planes, flux monitors | run; no general accuracy statement |
 | wire-port S-parameters (`add_port(..., extent=...)`) | experimental; compare with a uniform run |
 | one-cell lumped-port S-parameters | formed by `run(compute_s_params=True)` and by `forward(port_s11_freqs=...)`; with no S argument, `run()` forms them when every port is lumped; limited (a one-cell feed model) |
-| `compute_msl_s_matrix` | experimental; `mode="eigenmode"` refused |
+| `compute_msl_s_matrix` | experimental, including `mode="eigenmode"` on one device |
 | `compute_waveguide_s_matrix` | single-mode, `normalize=True` or `"flux"` |
 | coaxial calculators | refused |
 | TFSF plane wave | normal incidence along ±x only |

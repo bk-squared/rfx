@@ -7,9 +7,8 @@ def recorded_sharded_call(run_fn, *args, **kwargs):
     """Call an advance over opaque operands, leaving setup only for the call.
 
     Like ``recorded_scan``, constant operands must neither execute the loop
-    while tracing nor let the compiler specialize its arithmetic. Both the
-    wrapped slab step and the graded legacy step pass all their operands
-    here. Outside declaration setup this is the original call.
+    while tracing nor let the compiler specialize its arithmetic. The slab
+    steps pass all their operands here. Outside declaration setup this is the original call.
     """
     region = _REGION.get()
     if region is None:

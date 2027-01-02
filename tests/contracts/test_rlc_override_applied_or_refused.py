@@ -10,9 +10,13 @@ from rfx.errors import RfxRefusal, RfxUnsupported
 N_STEPS = 200
 
 
-def _sim(**declared):
+GRADED = 1e-3 * np.array([1.0] * 5 + [1.1, 1.0, 0.9] + [1.0] * 4)
+
+
+def _sim(mesh="uniform", **declared):
     sim = rfx.Simulation(freq_max=10e9, domain=(0.012, 0.012, 0.012), dx=1e-3,
-                         boundary="cpml", cpml_layers=6)
+                         boundary="cpml", cpml_layers=6,
+                         **(dict(dz_profile=GRADED) if mesh == "graded" else {}))
     sim.add_lumped_rlc((0.006, 0.006, 0.0065), "ez", **declared)
     sim.add_source((0.004, 0.006, 0.0065), "ez",
                    waveform=rfx.GaussianPulse(f0=5e9, bandwidth=0.8), amplitude_kind="current")
@@ -55,12 +59,13 @@ REFUSED = {
 }
 
 
+@pytest.mark.parametrize("mesh", ["uniform", "graded"])
 @pytest.mark.parametrize("case", sorted(REFUSED))
-def test_unapplied_entry_is_refused_before_stepping(before_step, case):
+def test_unapplied_entry_is_refused_before_stepping(before_step, case, mesh):
     declared, override, kind, message = REFUSED[case]
     with pytest.raises(kind, match=message):
-        _sim(**declared).forward(n_steps=N_STEPS, skip_preflight=True,
-                                 rlc_values_override=override)
+        _sim(mesh, **declared).forward(n_steps=N_STEPS, skip_preflight=True,
+                                       rlc_values_override=override)
 
 
 APPLIED = {

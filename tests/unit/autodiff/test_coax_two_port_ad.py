@@ -191,10 +191,10 @@ def test_coax_two_port_eps_scale_unity_matches_concrete_path(phase_sensitivity):
     """The TEM fix drove S22 near zero, where its phase is ill-conditioned.
     The old phase gate amplified tiny complex reassociation errors instead of
     measuring path equivalence; column-normalized complex errors remain meaningful.
-    Equal forward values alone cannot detect stop_gradient.
+    Equal forward values alone cannot detect stop_gradient. The record is too short for the settling check to judge.
     """
     a, b = _two_port(), _two_port(jnp.float32(1.0))
-    assert a.status == "passed" and b.status == "differentiable"
+    assert a.status == "undetermined" and b.status == "differentiable"
     sa, sb = np.asarray(a.s_params), np.asarray(b.s_params)
     assert np.all(np.isfinite(sa)) and np.all(np.isfinite(sb))
     scale = np.max(np.abs(sa), axis=0, keepdims=True)

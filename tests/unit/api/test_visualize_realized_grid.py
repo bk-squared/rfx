@@ -200,3 +200,53 @@ def test_farfield_selects_realized_grid_with_only_transverse_profile(monkeypatch
     monkeypatch.setattr("rfx.measurement.farfield.compute_far_field", capture)
     with pytest.raises(GridCaptured):
         visualize_farfield_3d(result, sim)
+
+
+@pytest.mark.parametrize("axis, extent", [
+    (0, (0, 28, -4, 24)),
+    (1, (-16, 20, -4, 24)),
+    (2, (-16, 20, 0, 28)),
+])
+def test_uniform_slice_uses_physical_faces(axis, extent):
+    from rfx.boundaries.spec import Boundary, BoundarySpec
+    from rfx.visualize import plot_geometry_2d_slice
+
+    boundary = BoundarySpec(x=Boundary("cpml", "pec", lo_thickness=16),
+                            y=Boundary("pec", "cpml", hi_thickness=8),
+                            z=Boundary("cpml", "cpml", lo_thickness=4, hi_thickness=4))
+    sim = Simulation(5e9, (0.020,) * 3, dx=0.001, boundary=boundary, cpml_layers=16)
+    sim.add_material("dielectric", eps_r=4.0)
+    sim.add(Box((0.007,) * 3, (0.013,) * 3), material="dielectric")
+    sim.add(Box((0.014, 0.014, 0.009), (0.016, 0.016, 0.011)), material="pec")
+    fig = plot_geometry_2d_slice(sim, axis=axis, index=(26, 10, 14)[axis])
+    try:
+        images = fig.axes[0].images
+        if axis == 2:
+            assert len(images) == 2
+        for image in images:
+            np.testing.assert_allclose(image.get_extent(), extent, atol=1e-6)
+        image = images[0]
+        columns = np.flatnonzero(np.any(image.get_array() == 4, axis=0))
+        lo, hi = image.get_extent()[:2]
+        edges = np.linspace(lo, hi, image.get_array().shape[1] + 1)
+        np.testing.assert_allclose(edges[[columns[0], columns[-1] + 1]], [7, 13], atol=1e-6)
+    finally:
+        plt.close(fig)
+
+
+def test_farfield_identifies_sampled_peak(monkeypatch):
+    pytest.importorskip("plotly")
+    from rfx.visualize import visualize_farfield_3d
+
+    def stronger_below(data, box, grid, theta, phi):
+        field = (2 - np.cos(theta[:, None])) * np.ones_like(phi)
+        return SimpleNamespace(E_theta=field[None], E_phi=np.zeros_like(field)[None])
+
+    monkeypatch.setattr("rfx.measurement.farfield.compute_far_field", stronger_below)
+    result = SimpleNamespace(ntff_data=object(), ntff_box=SimpleNamespace(freqs=[1e9]), grid=None)
+    upper = visualize_farfield_3d(result, title="Test beam")
+    assert "Test beam" in upper.layout.title.text and "upper hemisphere" in upper.layout.title.text
+    assert "sampled" in upper.data[-1].name.lower()
+    both = visualize_farfield_3d(result, theta_grid=np.linspace(0, np.pi, 31))
+    assert "upper hemisphere" not in both.layout.title.text
+    assert both.data[-1].z[-1] < 0

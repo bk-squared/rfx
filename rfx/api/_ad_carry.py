@@ -8,6 +8,7 @@ import jax
 import jax.numpy as jnp
 
 from rfx.api._ad_memory_types import ADMemoryUnavailable
+from rfx.api._record_memory import estimating
 from rfx.measurement.accumulators import plane_carry, flux_carry
 
 
@@ -105,6 +106,7 @@ def pullback_step_bytes(sim, *, design, design_box, shape, steps=(16, 32)):
     names, inputs = design_inputs(sim, design, design_box, shape)
 
     def held(n_steps):
+        @estimating()
         def forward(*values):
             result = sim.forward(n_steps=n_steps, checkpoint=False, skip_preflight=True,
                                  design_box=design_box, **dict(zip(names, values)))
@@ -151,6 +153,7 @@ def read_carry(sim, grid, n_steps, *, design_box, design, shape, checkpoint,
             raise ValueError("grid could not be built")
         names, inputs = design_inputs(sim, design, design_box, shape)
 
+        @estimating()
         def forward(*values):
             result = sim.forward(n_steps=n_steps, checkpoint=checkpoint,
                 checkpoint_every=checkpoint_every, checkpoint_segments=checkpoint_segments,

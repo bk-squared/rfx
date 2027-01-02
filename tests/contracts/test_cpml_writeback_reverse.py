@@ -97,3 +97,15 @@ def test_jvp_equals_owned_slab_adds(slab_case):
         expected[sl] = expected[sl] + d_term
     assert actual.dtype == np.float32
     np.testing.assert_array_equal(actual, expected)
+
+def test_only_a_run_without_derivatives_keeps_the_updates_apart(slab_case):
+    """The barrier spares a plain run whole-field copies from jaxlib 0.11.2 on; in a gradient it only costs time."""
+    apply, windows, _, primals, tangents, _ = slab_case
+    primals, tangents = (tuple(map(jnp.asarray, v)) for v in (primals, tangents))
+
+    def barriers(f, *args):
+        return sum(e.primitive.name == "optimization_barrier" for e in _equations(jax.make_jaxpr(f)(*args)))
+
+    assert barriers(apply, *primals) == len(windows)
+    assert barriers(lambda p, t: jax.jvp(apply, p, t), primals, tangents) == 0
+    assert barriers(jax.grad(lambda *p: jnp.sum(apply(*p) ** 2)), *primals) == 0

@@ -6,14 +6,18 @@
         "loc": null,
         "numbers": [],
         "severity": "warning",
-        "source": "_validate_cfg_settling_witness_present"
+        "source": "_validate_cfg_settling_witness_present",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "pec_boundary_open",
         "loc": null,
         "numbers": [],
         "severity": "warning",
-        "source": "_validate_cfg_pec_boundary_open_structure"
+        "source": "_validate_cfg_pec_boundary_open_structure",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "ntff_near_field",
@@ -26,7 +30,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_ntff_inverse_design"
+        "source": "_validate_ntff_inverse_design",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

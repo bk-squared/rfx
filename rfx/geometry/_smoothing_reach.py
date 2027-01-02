@@ -5,6 +5,7 @@ that is read from it is compiled. Most pieces lie apart whatever the traced numb
 """
 from __future__ import annotations
 
+import jax
 import numpy as np
 
 from rfx._internal._periodic import drawn_tol
@@ -37,6 +38,7 @@ def _epsilon(kind):
     return jnp.finfo(kind).eps if jnp.issubdtype(kind, jnp.floating) else 0.
 
 
+@jax.enable_x64()
 def _between(shape):
     """The least and the greatest value of the two ends of a piece on each axis; a traced end can also pass the one
     opposite."""

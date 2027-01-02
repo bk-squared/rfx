@@ -44,8 +44,9 @@ def _uniform_columns(sim, call):
     assembled = replace(options["conductors"], _prepared_owner=None)
     alone = sum(p.is_port and p.excite for p in sim._ports) == 1
     planes: list | None = [[] for p in sim._ports if p.is_port] if any(p.reference_plane_cells for p in sim._ports) else None
+    sections: dict = {}
     main = call(_matrix_main=not alone, _every_port_drives=True,
-                **({"_plane_records": planes[_alone_column(sim)]} if alone and planes else {}))
+                **({"_plane_records": planes[_alone_column(sim)], "_plane_sections": sections} if alone and planes else {}))
     records = []
     for axis, selected, drive in graded_drives(sim):
         if alone and sim._ports[selected].excite:
@@ -54,8 +55,8 @@ def _uniform_columns(sim, call):
         index = sum(not p.is_soft_source for p in sim._ports[:selected])
         records.append((axis, drive, call(
             _setup_inputs=[inputs], conductors=replace(assembled), _sparam_drive_idx=index,
-            **({"_plane_records": planes[axis]} if planes else {}))))
-    return main, records, planes and [found for found, in planes]
+            **({"_plane_records": planes[axis], "_plane_sections": sections} if planes else {}))))
+    return main, records, planes and [found for found, in planes], sections
 
 
 def _with_matrix(sim, main, columns, drives, extractor):
@@ -78,12 +79,14 @@ def solve_forward(sim, call, *, lane):
     if bins is None or not port_matrix(sim):
         return call()
     if lane == "fwd_uniform":
-        main, records, planes = _uniform_columns(sim, call)
+        main, records, planes, sections = _uniform_columns(sim, call)
         columns = [record.s_params[:, axis] for axis, _, record in records]
         evidence = [drive_evidence(drive, record) for _, drive, record in records]
         if planes:
             from rfx.probes.refplane import plane_s_from_records
-            matrix = plane_s_from_records(planes, bins, main.dt, float(main.grid.cells("x")[0]))
+            from rfx.measurement.wire_line import solve_wire_lines
+            matrix = plane_s_from_records(planes, bins, main.dt, float(main.grid.cells("x")[0]),
+                                          solve_wire_lines(sections, bins))
             columns = [matrix[:, axis] for axis in range(len(records))]
             evidence = [(record.sparam_time_records, None, end, echo)
                         for (_, _, record), (_, _, end, echo) in zip(records, evidence, strict=True)]

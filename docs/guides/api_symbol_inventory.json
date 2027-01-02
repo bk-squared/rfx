@@ -392,7 +392,8 @@
       "params": [
         "rho",
         "radius_cells",
-        "dtype"
+        "dtype",
+        "periodic"
       ]
     },
     "apply_projection": {
@@ -779,7 +780,8 @@
         "filter_radius_cells",
         "beta",
         "sigma_bg",
-        "sigma_fg"
+        "sigma_fg",
+        "periodic"
       ]
     },
     "dft_field": {
@@ -1614,7 +1616,8 @@
         "best_iterate",
         "step_clamp",
         "seed",
-        "jit"
+        "jit",
+        "design_method"
       ]
     },
     "parametric_sweep": {
@@ -1818,6 +1821,13 @@
       "params": [
         "sim",
         "port"
+      ]
+    },
+    "power_ratio": {
+      "kind": "function",
+      "params": [
+        "power",
+        "reference"
       ]
     },
     "progressive_optimize": {
@@ -2374,7 +2384,8 @@
         "init_density",
         "verbose",
         "skip_preflight",
-        "jit"
+        "jit",
+        "design_method"
       ]
     },
     "update_floquet_dft": {

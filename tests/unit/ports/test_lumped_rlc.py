@@ -13,10 +13,13 @@ sqrt(LC)) and Q = (1/R)*sqrt(L/C) oracle lives in
 Every domain length written as ``4 * (299792458.0 / 5e9 / 20.0)``, ``7 * (299792458.0 / 5e9 / 20.0)`` or ``domain_cells * (299792458.0 / 5e9 / 20.0)`` is a whole number of cells of dx, so the solved domain equals the declared one.
 """
 
+import warnings
+
 import numpy as np
 import pytest
 
 from rfx import Simulation, GaussianPulse
+from rfx.errors import ConfigurationWarning
 from rfx.lumped import init_rlc_state
 
 INDUCTANCE_H = 10e-9
@@ -25,6 +28,15 @@ CAPACITANCE_F = 1e-12
 
 class TestLumpedRLCValidation:
     """Input validation for add_lumped_rlc()."""
+
+    def test_series_warning_counts_numpy_components(self):
+        sim = Simulation(freq_max=5e9, domain=(0.01, 0.01, 0.01), boundary="pec")
+        position = (0.005, 0.005, 0.005)
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", "Series topology with single component", ConfigurationWarning)
+            sim.add_lumped_rlc(position, R=np.float64(50), L=np.float64(1e-9), C=np.float64(1e-12))
+        with pytest.warns(ConfigurationWarning, match=r"single component \(L\)"):
+            sim.add_lumped_rlc(position, L=np.float64(1e-9))
 
     def test_bad_component(self):
         sim = Simulation(freq_max=5e9, domain=(0.01, 0.01, 0.01), boundary="pec")

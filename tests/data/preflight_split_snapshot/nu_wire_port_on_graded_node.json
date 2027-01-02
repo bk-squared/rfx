@@ -16,7 +16,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_wire_port_on_graded_node"
+        "source": "_validate_cfg_wire_port_on_graded_node",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "wire_port_on_graded_node",
@@ -33,7 +35,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_wire_port_on_graded_node"
+        "source": "_validate_cfg_wire_port_on_graded_node",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "nu_grading_ratio_beyond_validated_cap",
@@ -50,7 +54,9 @@
           1.4
         ],
         "severity": "warning",
-        "source": "_validate_cfg_multiband_grading"
+        "source": "_validate_cfg_multiband_grading",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "nu_grading_ratio_beyond_validated_cap",
@@ -67,7 +73,9 @@
           1.4
         ],
         "severity": "warning",
-        "source": "_validate_cfg_multiband_grading"
+        "source": "_validate_cfg_multiband_grading",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "nu_grading_ratio_beyond_validated_cap",
@@ -84,7 +92,9 @@
           1.4
         ],
         "severity": "warning",
-        "source": "_validate_cfg_multiband_grading"
+        "source": "_validate_cfg_multiband_grading",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "lumped.terminal_missing_contact",
@@ -99,7 +109,9 @@
           11.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_lumped_terminal_contact"
+        "source": "_validate_cfg_lumped_terminal_contact",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

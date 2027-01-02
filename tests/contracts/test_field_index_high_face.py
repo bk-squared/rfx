@@ -203,7 +203,7 @@ def test_c2_c2b(lane, boundary, axis, row, record_property, request):
     refusal = None
     if lane == 'subgrid_run':
         refusal = 'subgridd|production|unstable'
-    elif boundary == 'pmc' and ((row == 'iii' and lane.startswith('two_'))):
+    elif boundary == 'pmc' and row == 'iii' and lane == 'two_uniform_run':
         refusal = 'PMC|pmc|magnetic'
     if refusal:
         for side, d in (('lo', 0.), ('hi', 0.), ('hi', .4), ('hi', 1.)):

@@ -14,7 +14,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "mesh_resolution",
@@ -29,7 +31,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "mesh_resolution",
@@ -44,14 +48,18 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "no_sources",
         "loc": null,
         "numbers": [],
         "severity": "warning",
-        "source": "_validate_cfg_no_sources"
+        "source": "_validate_cfg_no_sources",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "dispersive_pole_at_absorber_face",
@@ -61,7 +69,9 @@
           60.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_dispersive_pole_at_absorber_face"
+        "source": "_validate_cfg_dispersive_pole_at_absorber_face",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

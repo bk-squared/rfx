@@ -71,7 +71,9 @@ def _forward_from_materials(
     _return_raw_port_sparams: bool = False,
     _matrix_main: bool = False,
     _plane_records: list | None = None,
+    _plane_sections: dict | None = None,
     _every_port_drives: bool = False,
+    _calculator_owners: tuple = (),
     sheet_impedance: object | None = None,
     design_box: object | None = None,
     design_occupancy: object | None = None,
@@ -247,7 +249,7 @@ def _forward_from_materials(
         pec_edge_masks_local = conductors.pec_edges
     from rfx.measurement.prepared import attach_measurement
     attach_measurement(self, conductors, n_steps=n_steps, path=lane or 'fwd_uniform',
-                       frequencies=port_s11_freqs,
+                       frequencies=port_s11_freqs, calculator_owners=_calculator_owners,
                        default_probes=() if self._probes else tuple(
                            (i, p.position, p.component) for i, p in enumerate(self._ports)),
                        overrides={**(monitor_overrides or {}), 'design_box': design_box,
@@ -380,7 +382,7 @@ def _forward_from_materials(
                 refuse_uneven_wire_line(
                     self, pe, _plane_specs, grid, line_materials, cells=wp_cells, debye=debye_spec,
                     lorentz=lorentz_spec, edges=_msl_geometry_edges, sheets=sheet_impedance, pending=aniso_eps,
-                    occupancy=pec_occupancy, design_occupancy=design_occupancy)
+                    occupancy=pec_occupancy, design_occupancy=design_occupancy, design_box=design_box)
                 if not _matrix_main:
                     wire_refplane_specs.extend(_plane_specs)
             continue
@@ -442,16 +444,10 @@ def _forward_from_materials(
                     eps_r_sub = msl_launch_permittivity(pe, _static_eps_483[eps_cell])
                 mode_profile = compute_msl_mode_profile(grid, mp, eps_r_sub)
             elif port_mode == "eigenmode":
-                raise NotImplementedError(
-                    "MSL port mode='eigenmode' is supported on the "
-                    "imperative Simulation.run() path "
-                    "(`runners/uniform.py::run_uniform_path`) but not "
-                    "yet on the differentiable Simulation.forward() "
-                    "path — the MSL J+M Schelkunoff source pair is not "
-                    "wired into its magnetic-source channel. "
-                    "Use mode='laplace' "
-                    "(the default) on the differentiable path."
-                )
+                from rfx.sources.msl_mode_launch import defer_launch
+                defer_launch(sources, self, conductors, pe, n_steps,
+                             occupancy=pec_occupancy_local, designs=(design_box, design_occupancy))
+                continue
             materials = setup_msl_port(grid, mp, materials,
                                        mode_profile=mode_profile)
             if pe.excite and pe.waveform is not None:
@@ -465,8 +461,15 @@ def _forward_from_materials(
             _msl_cells = list(_msl_yz_cells(grid, mp))
             conductors, pec_mask_local, pec_edge_masks_local = _conductors.forward_port_stage(
                 conductors, _msl_cells, _msl_normal_component(mp), f"msl_port[{_msl_port_index}]",
-                port_kind="microstrip", skip_empty=True, released_edges=(mode_profile["cell_indices"] if mode_profile is not None else _msl_cells))
+                port_kind="microstrip", skip_empty=True, released_edges=(mode_profile["cell_indices"] if port_mode == "eigenmode" else _msl_cells))
 
+    if wire_refplane_specs and _plane_sections is not None and not _plane_sections:
+        from dataclasses import replace as _replace
+        from rfx.measurement.wire_line import wire_sections
+        _plane_sections.update(wire_sections(
+            self, _replace(conductors, materials=line_materials), wire_refplane_specs,
+            (("conformal metal", _conformal), ("subpixel_smoothing", subpixel_smoothing)),
+            occupancy=pec_occupancy_local, design_box=design_box, design_occupancy=design_occupancy))
     line_materials = None
     from rfx.api._spec import _EdgeVoltageProbeEntry
     for pe in self._probes:
@@ -526,6 +529,8 @@ def _forward_from_materials(
             refuse_terminal_source_preparation(self, "waveguide source preparation")
             waveguide_ports.append(
                 self._build_waveguide_port_config(pe, drive_grid, wg_freqs, n_steps))
+        from rfx.model.waveguide_medium import declare_port_media
+        waveguide_ports = declare_port_media(self, drive_grid, waveguide_ports, materials, _drawn_materials)
 
     conductors, pec_occupancy_local = _conductors.prepare_port_occupancy(conductors, waveguide_ports, pec_occupancy_local, design_occupancy, sim=self, sheet_operator=sheet_impedance)
 

@@ -60,12 +60,9 @@ def _admit_traced_distributed_mesh(sim, devices, profiles):
         raise TracedStructureRefusal(
             "A traced graded mesh requires fixed cell and padding counts for slab ownership.")
     from rfx.runners.distributed_v2 import _spans_other_processes
-    from rfx.stepping.slab_wrap import select_step
-    selected = jax.devices() if devices is None else devices
-    if (_spans_other_processes(selected)
-            or select_step(pmc=bool(sim._boundary_spec.pmc_faces())) != "wrapped"):
+    if _spans_other_processes(jax.devices() if devices is None else devices):
         raise TracedStructureRefusal(
-            "A traced graded mesh requires the wrapped step and devices from one JAX "
+            "A traced graded mesh requires devices from one JAX "
             "process. Use a concrete mesh or run on one device.")
 
 

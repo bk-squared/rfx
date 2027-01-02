@@ -38,10 +38,7 @@ import pytest
 from rfx.nonuniform import make_nonuniform_grid
 from rfx.core.yee import FDTDState, MaterialArrays, MU_0
 from rfx.stepping.yee import update_h_nu
-from rfx.runners.distributed_nu import (
-    _build_sharded_inv_dx_arrays,
-    _update_h_local_nu,
-)
+from rfx.runners.distributed_nu import _build_sharded_inv_dx_arrays
 from tests._stated_plan import stated_plan
 
 
@@ -115,8 +112,8 @@ def test_inv_dx_h_slab_boundary_matches_global():
 
 
 def test_update_h_nu_local_matches_global_interior():
-    """_update_h_local_nu on device-0 slab should match the global
-    update_h_nu on the unsharded tensor at interior real cells.
+    """update_h_nu on the device-0 slab should match update_h_nu on the
+    unsharded tensor at interior real cells.
     15 physical cells realize 16 nodes, evenly splittable by two devices for the manual slab replay.
     """
     nz = 8
@@ -162,7 +159,7 @@ def test_update_h_nu_local_matches_global_interior():
         grid.inv_dx_h, grid.inv_dy_h, grid.inv_dz_h,
      high_wall=unpadded_high_walls(grid))
 
-    inv_dx_g, inv_dx_h_g, _ = _build_sharded_inv_dx_arrays(
+    _, inv_dx_h_g, _ = _build_sharded_inv_dx_arrays(
         grid, n_devices, pad_x=0)
 
     def _slab_1d(arr, pad_value):
@@ -180,7 +177,6 @@ def test_update_h_nu_local_matches_global_interior():
                 slabs[d, -1] = pad_value
         return slabs
 
-    idx_slab = _slab_1d(inv_dx_g, 1.0)
     idxh_slab = _slab_1d(inv_dx_h_g, 0.0)
 
     def _slab_field(arr):
@@ -214,10 +210,8 @@ def test_update_h_nu_local_matches_global_interior():
         sigma=jnp.zeros((nx_local, gny, gnz), dtype=jnp.float32),
         mu_r=jnp.ones((nx_local, gny, gnz), dtype=jnp.float32),
     )
-    slab_h = _update_h_local_nu(
+    slab_h = update_h_nu(
         slab_state, slab_mats, grid.dt,
-        jnp.asarray(idx_slab[d]),
-        grid.inv_dy, grid.inv_dz,
         jnp.asarray(idxh_slab[d]),
         grid.inv_dy_h, grid.inv_dz_h,
      high_wall=unpadded_high_walls(grid))
@@ -511,8 +505,7 @@ def _phase2b_shard_mat(materials, sharded_grid):
 
 
 @_PHASE2B_REQUIRES_2DEV
-def test_legacy_x_low_current_drive_uses_real_boundary_material(monkeypatch):
-    import rfx.stepping.slab_graded_legacy_loop as legacy
+def test_x_low_current_drive_uses_the_material_of_its_magnetic_wall_cell():
     from rfx.core.yee import EPS_0
 
     grid = _phase2b_build_test_grid(nx_physical=16, ny=8, nz=8)
@@ -522,25 +515,13 @@ def test_legacy_x_low_current_drive_uses_real_boundary_material(monkeypatch):
     sharded_mat = _phase2b_shard_mat(materials, sharded_grid)
     source = SourceSpec(i=0, j=4, k=4, component='ez', waveform=jnp.ones(2))
     probe = ProbeSpec(i=0, j=4, k=4, component='ez')
-    original = legacy.material_drive_scales
-    seen = []
-
-    def capture(*args, **kwargs):
-        result = original(*args, **kwargs)
-        jax.debug.callback(lambda value: seen.append(np.asarray(value)), result)
-        return result
-
-    monkeypatch.setattr(legacy, 'material_drive_scales', capture)
     result = run_nonuniform_distributed_pec(
         sharded_grid, sharded_mat, None, 2, sources=[source], probes=[probe],
         n_devices=2, devices=jax.devices()[:2], material_drive=[1e-9],
         pmc_faces=frozenset({'x_lo'}),
         measurement=stated_plan(sharded_grid, [probe], n_steps=2))
-    assert np.any(np.asarray(result['time_series']) != 0)
-    jax.effects_barrier()
-    assert len(seen) == 1
-    expected = grid.dt / (4 * EPS_0 + .02 * grid.dt / 2)
-    np.testing.assert_allclose(np.sum(seen[0]), expected, rtol=2e-6)
+    expected = grid.dt / (4 * EPS_0 + .02 * grid.dt / 2) / 1e-9
+    np.testing.assert_allclose(np.asarray(result['time_series'])[0, 0], expected, rtol=2e-6)
 
 
 from jax.sharding import PartitionSpec as P  # noqa: E402

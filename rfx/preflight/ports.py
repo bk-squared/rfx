@@ -1011,7 +1011,7 @@ def _joined_wire_radii(sim, warn):
     held = _metal(ctx.grid, metal.pec_cells, metal.sheets, metal.periodic)[1]
     around = ctx.grid.shape, metal.periodic
     wires, _ = incident_edges(metal.wires, held, *around)
-    for (index, port), (axis, cells, _) in zip(ports, _feeds(sim, ctx.grid, held)):
+    for (index, port), (axis, cells) in zip(ports, _feeds(sim, ctx.grid, held)):
         lumped = port.extent is None
         nodes = {node for cell in live_feed(axis, cells, wires) for node in (cell, _step(cell, axis, 1, *around))}
         for radius in (r for node in nodes for r in wires.get(node, {}).values()):

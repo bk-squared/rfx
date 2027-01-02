@@ -19,10 +19,12 @@ import pytest
 
 from rfx import Simulation, Box, Sphere, PolylineWire, DebyePole, LorentzPole, drude_pole
 from rfx.boundaries.spec import Boundary, BoundarySpec
+from rfx.core.drives import ScaledPulse
 from rfx.stepping import slab_wrap as _slab_wrap
 
 SEAMS = {
     'scan': ('jax.lax', 'scan'),
+    'loop': ('rfx.stepping.segments', 'plane_scan'),
     'uniform': ('rfx.simulation', 'run'),
     'setup': ('rfx.stepping.uniform_loop', '_build_step_setup'),
     'core': ('rfx.stepping.uniform_loop', 'make_core_step'),
@@ -461,6 +463,8 @@ def freeze(value, _active=None):
         if array.dtype.hasobject:
             return 'UNFROZEN:' + type(value).__name__
         return FrozenArray(array.dtype.str, array.shape, array.tobytes())
+    if isinstance(value, ScaledPulse):
+        return freeze(value.samples(), _active)
     active = set() if _active is None else _active
     if id(value) in active:
         return 'UNFROZEN:' + type(value).__name__
@@ -659,6 +663,7 @@ def capture(builder, entry, path, level, n_steps=150, *, entry_options=None, sea
         sim = builder(path)
         with ExitStack() as stack:
             install(stack, 'scan', forbid_step)
+            install(stack, 'loop', lambda step, init, xs, *_: forbid_step(step, init, xs))
             capture_path = ('graded' if path == 'multi-device-graded'
                             and (sim._waveguide_ports or sim._tfsf is not None) else path)
             if level == 'a':

@@ -17,7 +17,9 @@
           0.04
         ],
         "severity": "error",
-        "source": "_validate_ntff_inverse_design"
+        "source": "_validate_ntff_inverse_design",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "port_in_pec",
@@ -28,7 +30,9 @@
           0.02
         ],
         "severity": "warning",
-        "source": "_validate_cfg_port_inside_pec"
+        "source": "_validate_cfg_port_inside_pec",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "port_in_pec",
@@ -39,7 +43,9 @@
           0.02
         ],
         "severity": "warning",
-        "source": "_validate_cfg_port_inside_pec"
+        "source": "_validate_cfg_port_inside_pec",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "off_lattice_design_edges",
@@ -70,7 +76,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "port_conductor_continues",
@@ -82,7 +90,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_port_conductor_continues"
+        "source": "_validate_cfg_port_conductor_continues",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "absorber_low_frequency",
@@ -97,7 +107,9 @@
           1.5
         ],
         "severity": "warning",
-        "source": "_validate_cfg_absorber_band"
+        "source": "_validate_cfg_absorber_band",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -130,7 +142,9 @@
           0.000483
         ],
         "severity": "error",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -150,7 +164,9 @@
           4.93
         ],
         "severity": "info",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 2,

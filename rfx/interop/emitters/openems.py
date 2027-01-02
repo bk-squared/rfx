@@ -788,6 +788,8 @@ def _plan_ports(
         impedance = float(_get(payload, "impedance", what))
         excite = bool(_get(payload, "excite", what))
         mode = str(_get(payload, "mode", what))
+        if mode == "eigenmode":
+            raise _refuse(f"{what}.mode='eigenmode'", "openEMS MSLPort cannot export the transverse current sheet")
         if direction not in ("+x", "-x"):
             raise _refuse(
                 f"{what} direction {direction!r}",

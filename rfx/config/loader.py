@@ -20,9 +20,11 @@ from pathlib import Path
 import numpy as np
 
 from rfx.api import Simulation
+from rfx.api._validators import _require_flag
 from rfx.errors import ConfigurationWarning
 
 from ._shapes import _SUPPORTED_SHAPES, shape_from_config
+from ._values import as_count, as_number
 from ._waveforms import waveform_from_config
 
 _KNOWN_TOP_KEYS = {
@@ -60,7 +62,7 @@ def _require(cfg: dict, key: str, ctx: str):
 def _as_xyz(value, ctx: str) -> tuple[float, float, float]:
     """Coerce a 3-element list/tuple to a float ``(x, y, z)`` tuple."""
     try:
-        seq = tuple(float(v) for v in value)
+        seq = tuple(as_number(v, ctx) for v in (() if isinstance(value, str) else value))
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{ctx} must be a 3-number list, got {value!r}") from exc
     if len(seq) != 3:
@@ -86,7 +88,7 @@ def _build_simulation_kwargs(cfg: dict) -> dict:
             f"frequency: unknown key(s) {sorted(_freq_unknown)}; "
             f"only 'freq_max' is accepted here"
         )
-    freq_max = float(frequency["freq_max"])
+    freq_max = as_number(frequency["freq_max"], "frequency 'freq_max'")
 
     domain_cfg = _require(cfg, "domain", "config")
     if isinstance(domain_cfg, dict):
@@ -121,9 +123,9 @@ def _build_simulation_kwargs(cfg: dict) -> dict:
             )
         kwargs["boundary"] = boundary
     if "cpml_layers" in cfg:
-        kwargs["cpml_layers"] = int(cfg["cpml_layers"])
+        kwargs["cpml_layers"] = as_count(cfg["cpml_layers"], "config 'cpml_layers'")
     if "dx" in cfg and cfg["dx"] is not None:
-        kwargs["dx"] = float(cfg["dx"])
+        kwargs["dx"] = as_number(cfg["dx"], "config 'dx'")
     if "mode" in cfg:
         kwargs["mode"] = str(cfg["mode"])
     if "precision" in cfg:
@@ -157,7 +159,7 @@ def _add_materials(sim: Simulation, materials_cfg) -> None:
                 f"material {name!r} has unsupported key(s) {sorted(unknown)}; "
                 f"allowed: {sorted(allowed)}"
             )
-        sim.add_material(str(name), **{k: float(v) for k, v in props.items()})
+        sim.add_material(str(name), **{k: as_number(v, f"material {name!r} {k!r}") for k, v in props.items()})
 
 
 def _entry_shape(entry, ctx: str, properties: tuple[str, ...]):
@@ -218,7 +220,7 @@ def _add_thin_conductors(sim: Simulation, tc_cfg) -> None:
         kwargs = {}
         for key in properties:
             if key in entry and entry[key] is not None:
-                kwargs[key] = float(entry[key])
+                kwargs[key] = as_number(entry[key], f"{ctx} {key!r}")
         if "sigma_bulk" not in kwargs and "surface_impedance_f0" not in kwargs:
             raise ValueError(
                 f"{ctx}: a thin conductor needs either sigma_bulk (a PEC or "
@@ -294,13 +296,13 @@ def _add_sources(sim: Simulation, sources_cfg) -> None:
             raise KeyError(
                 f"{ctx}: lumped port got unsupported key(s) {sorted(extra)}"
             )
-        port_kwargs: dict = {"impedance": float(entry.get("impedance", 50.0))}
+        port_kwargs: dict = {"impedance": as_number(entry.get("impedance", 50.0), f"{ctx} 'impedance'")}
         if "extent" in entry and entry["extent"] is not None:
-            port_kwargs["extent"] = float(entry["extent"])
+            port_kwargs["extent"] = as_number(entry["extent"], f"{ctx} 'extent'")
         if "radius" in entry and entry["radius"] is not None:
-            port_kwargs["radius"] = float(entry["radius"])
+            port_kwargs["radius"] = as_number(entry["radius"], f"{ctx} 'radius'")
         if "excite" in entry:
-            port_kwargs["excite"] = bool(entry["excite"])
+            port_kwargs["excite"] = _require_flag(f"{ctx} 'excite'", entry["excite"])
         if "direction" in entry and entry["direction"] is not None:
             port_kwargs["direction"] = str(entry["direction"])
         if waveform is not None:
@@ -362,13 +364,15 @@ def execution_to_run_kwargs(execution_cfg) -> dict:
 
     run_kwargs: dict = {}
     if "n_steps" in execution_cfg and execution_cfg["n_steps"] is not None:
-        run_kwargs["n_steps"] = int(execution_cfg["n_steps"])
+        run_kwargs["n_steps"] = as_count(execution_cfg["n_steps"], "execution 'n_steps'")
     if "num_periods" in execution_cfg:
-        run_kwargs["num_periods"] = float(execution_cfg["num_periods"])
-    if "compute_s_params" in execution_cfg:
-        run_kwargs["compute_s_params"] = bool(execution_cfg["compute_s_params"])
+        run_kwargs["num_periods"] = as_number(execution_cfg["num_periods"], "execution 'num_periods'")
+    if execution_cfg.get("compute_s_params") is not None:
+        run_kwargs["compute_s_params"] = _require_flag(
+            "execution 'compute_s_params'", execution_cfg["compute_s_params"])
     if "s_param_n_steps" in execution_cfg and execution_cfg["s_param_n_steps"] is not None:
-        run_kwargs["s_param_n_steps"] = int(execution_cfg["s_param_n_steps"])
+        run_kwargs["s_param_n_steps"] = as_count(
+            execution_cfg["s_param_n_steps"], "execution 's_param_n_steps'")
 
     start = execution_cfg.get("s_param_freq_start")
     end = execution_cfg.get("s_param_freq_end")
@@ -389,7 +393,8 @@ def execution_to_run_kwargs(execution_cfg) -> dict:
                 f"missing {missing}"
             )
         run_kwargs["s_param_freqs"] = np.linspace(
-            float(start), float(end), int(n_freqs)
+            as_number(start, "execution 's_param_freq_start'"), as_number(end, "execution 's_param_freq_end'"),
+            as_count(n_freqs, "execution 's_param_n_freqs'")
         )
     return run_kwargs
 

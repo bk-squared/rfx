@@ -202,7 +202,10 @@ def test_concrete_jax_radius_off_plane():
 
 @pytest.mark.parametrize('z, height', [(3.65, 5.38), (3.625, 5.25)], ids=['off', 'cap'])
 def test_off_plane_cylinder_radius_jit(z, height):
-    """The radius derivative, compiled and batched, is the uncompiled one even when the other cylinder touches."""
+    """The radius derivative, compiled and batched, is the uncompiled one even when the other cylinder touches.
+
+    The value and slope of one edge each are compared with those of a float64 build of the same drawing.
+    """
     h = 2.**-11
     grid = Grid(3e9, (8*h,)*3, dx=h, cpml_layers=0)
     cut = Cylinder((4.32*h, 3.823*h, z*h), .733*h, height*h, axis='z')
@@ -218,10 +221,10 @@ def test_off_plane_cylinder_radius_jit(z, height):
     with jax.enable_x64(False):
         args = jnp.float32([1.901, 1.842])*h, jnp.float32([5.32, 5.32])
         batches = jax.jit(jax.vmap(derivative))(*args), jax.vmap(compiled)(*args)
-        for i, (radius, direct_ex) in enumerate(((1.901, 32025.328125), (1.842, 22958.392578125))):
+        for i, (radius, slope_ex) in enumerate(((1.901, 32025.346782255), (1.842, 22958.399185965))):
             direct = derivative(radius*h, 5.32)
-            assert_bytes(np.asarray([2.795055866241455, direct_ex], np.float32),
-                         np.asarray([direct[0][1][5, 3, 2], direct[1][0][3, 3, 5]]))
+            for actual, in_float64 in ((direct[0][1][5, 3, 2], 2.795056533538), (direct[1][0][3, 3, 5], slope_ex)):
+                np.testing.assert_allclose(actual, in_float64, rtol=0, atol=9*np.spacing(np.float32(in_float64)))
             results = [compiled(radius*h, 5.32), *(jax.tree.map(lambda a: a[i], b) for b in batches)]
             for value, tangent in results:
                 for actual, expected in zip(jax.tree.leaves((value, tangent)), jax.tree.leaves(direct)):

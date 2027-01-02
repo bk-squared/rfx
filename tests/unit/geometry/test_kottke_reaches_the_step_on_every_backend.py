@@ -46,41 +46,15 @@ def test_kottke_smoothing_changes_the_field_and_agrees_with_stage_one():
     _judge(_trace(False), _trace(True), _trace("kottke_pec"))
 
 
-def test_the_baked_fast_path_is_not_taken_with_an_inverse_tensor(monkeypatch):
+def test_an_accelerator_query_keeps_every_permittivity_tensor(monkeypatch):
     """A forced accelerator keeps the standard lane for all three materials."""
-    import jax
-    import rfx.stepping.uniform as stepping_uniform
-    built = []
-    original = stepping_uniform.update_he_fast
-
-    def spy(*args, **kwargs):
-        built.append(True)
-        return original(*args, **kwargs)
-    monkeypatch.setattr(stepping_uniform, "update_he_fast", spy)
-    monkeypatch.setattr(jax, "default_backend", lambda: "gpu")
-    plain = _trace(False)
-    assert not built, "the plain run must also take the standard lane"
-    built.clear()
-    kottke = _trace("kottke_pec")
-    assert not built, "kottke_pec took the baked scalar-coefficient path"
-    built.clear()
-    stage1 = _trace(True)
-    assert not built
-    _judge(plain, stage1, kottke)
+    _told_it_is_on_a_gpu(monkeypatch)
+    _judge(_trace(False), _trace(True), _trace("kottke_pec"))
 
 
 def _told_it_is_on_a_gpu(monkeypatch):
     import jax
-    import rfx.stepping.uniform as stepping_uniform
-    built = []
-    original = stepping_uniform.update_he_fast
-
-    def spy(*args, **kwargs):
-        built.append(True)
-        return original(*args, **kwargs)
-    monkeypatch.setattr(stepping_uniform, "update_he_fast", spy)
     monkeypatch.setattr(jax, "default_backend", lambda: "gpu")
-    return built
 
 
 def test_the_occupancy_tensor_of_forward_is_not_dropped_either(monkeypatch):
@@ -106,15 +80,14 @@ def test_the_occupancy_tensor_of_forward_is_not_dropped_either(monkeypatch):
     occ[10:14, 8:12, 6:10] = 0.7
     occ[11:13, 9:11, 7:9] = 1.0
     general, _ = trace(jnp.asarray(occ))
-    built = _told_it_is_on_a_gpu(monkeypatch)
+    _told_it_is_on_a_gpu(monkeypatch)
     told, _ = trace(jnp.asarray(occ))
-    assert not built, "the occupancy tensor took the baked scalar-coefficient path"
     peak = np.max(np.abs(empty))
     assert np.max(np.abs(general - empty)) / peak > 1e-2
     assert np.array_equal(told, general)
 
 
-def test_a_waveguide_port_is_not_dropped_by_the_baked_path(monkeypatch):
+def test_a_waveguide_port_is_kept_with_an_accelerator_query(monkeypatch):
     """Reachable only through rfx.simulation.run (the public port requires an
     absorber), and the standard lane retains the port: the port's E and H
     corrections must still radiate with an accelerator query."""
@@ -138,7 +111,7 @@ def test_a_waveguide_port_is_not_dropped_by_the_baked_path(monkeypatch):
                                     waveguide_ports=[cfg], probes=[probe])
         return float(np.max(np.abs(np.asarray(result.time_series))))
     general = peak()
-    built = _told_it_is_on_a_gpu(monkeypatch)
+    _told_it_is_on_a_gpu(monkeypatch)
     told = peak()
     assert general > 0
-    assert not built and told == general
+    assert told == general

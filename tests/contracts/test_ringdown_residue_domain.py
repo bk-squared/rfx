@@ -367,7 +367,7 @@ def test_numerical_failure_reasons(kind, monkeypatch):
     elif kind == 'coefficients':
         fit = lambda *args, **kwargs: np.full((2, 1), np.inf)
     elif kind == 'zero_gain':
-        monkeypatch.setattr(domain, 'firwin', lambda *args, **kwargs: np.zeros(101))
+        monkeypatch.setattr('scipy.signal.firwin', lambda *args, **kwargs: np.zeros(101))
     else:
         monkeypatch.setattr(domain._ResidueDomain, '_gain',
                             lambda self, poles: (np.full(2, 1e-300+0j), 5, 1.))

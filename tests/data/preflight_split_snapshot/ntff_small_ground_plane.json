@@ -9,14 +9,18 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "settling_witness_will_be_absent",
         "loc": null,
         "numbers": [],
         "severity": "warning",
-        "source": "_validate_cfg_settling_witness_present"
+        "source": "_validate_cfg_settling_witness_present",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_effective_size",
@@ -71,7 +75,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "off_lattice_design_edges",
@@ -130,7 +136,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "thin_absorber",
@@ -156,7 +164,9 @@
           16.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_thin_absorber"
+        "source": "_validate_cfg_thin_absorber",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "absorber_low_frequency",
@@ -171,7 +181,9 @@
           1.5
         ],
         "severity": "warning",
-        "source": "_validate_cfg_absorber_band"
+        "source": "_validate_cfg_absorber_band",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "ntff_near_field",
@@ -184,7 +196,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_ntff_inverse_design"
+        "source": "_validate_ntff_inverse_design",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "ntff_near_field",
@@ -197,7 +211,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_ntff_inverse_design"
+        "source": "_validate_ntff_inverse_design",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "ntff_near_field",
@@ -210,7 +226,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_ntff_inverse_design"
+        "source": "_validate_ntff_inverse_design",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "ntff_near_field",
@@ -223,7 +241,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_ntff_inverse_design"
+        "source": "_validate_ntff_inverse_design",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "ntff_near_field",
@@ -236,7 +256,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_ntff_inverse_design"
+        "source": "_validate_ntff_inverse_design",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "ntff_near_field",
@@ -249,7 +271,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_ntff_inverse_design"
+        "source": "_validate_ntff_inverse_design",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "ntff_small_ground_plane",
@@ -270,7 +294,9 @@
           1.4
         ],
         "severity": "warning",
-        "source": "_validate_ntff_small_ground_plane"
+        "source": "_validate_ntff_small_ground_plane",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

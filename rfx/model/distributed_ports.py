@@ -24,7 +24,6 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
     from rfx.runners.nonuniform import _port_drive_source
     from rfx.runners._admission import admit
     from rfx._internal._uniform_specs import SourceSpec
-    from rfx.stepping.slab_wrap import select_step
 
     ports_present = any(p.impedance > 0 for p in sim._ports)
     call = "run(devices=...)" if lane == "run_distributed_nu" else "forward(distributed=True)"
@@ -32,9 +31,6 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
     if ports_present:
         if any(p.extent is not None and p.reference_plane_cells is not None for p in sim._ports):
             raise NotImplementedError(f'Wire ports with reference_plane_cells are not supported by {call} on a graded mesh; the V_ref path needs pre-injection recordings. Use one device ({off}).')
-        if select_step(cpml=bool(grid.cpml_layers), debye=debye_spec is not None,
-                       lorentz=lorentz_spec is not None, pmc=bool(sim._boundary_spec.pmc_faces())) != 'wrapped':
-            raise NotImplementedError('Graded multi-device ports require the wrapped step; PMC port faces are not supported.')
     options = getattr(conductors._prepared_solve, "realization_options", None)
     admit(sim, lane, run_args={"conformal_pec": options[1]} if options else None, diagnostics=diagnostics)
     if pec_occupancy_override is not None:

@@ -226,11 +226,10 @@ def _subtraction_trees(closed):
     return found
 
 
-@pytest.mark.parametrize('kind', ['uniform', 'graded', 'legacy', 'aniso', 'inverse', 'graded-aniso', 'box', 'bloch', 'fourth', 'float64'])
+@pytest.mark.parametrize('kind', ['uniform', 'graded', 'aniso', 'inverse', 'graded-aniso', 'box', 'bloch', 'fourth', 'float64'])
 def test_traced_electric_grouping(kind):
     from rfx.core.yee import init_materials, init_state
     from rfx.stepping import yee
-    from rfx.stepping.slab_update import _update_e_local_nu_small_loss
     dtype = jnp.float64 if kind == 'float64' else jnp.complex64 if kind == 'bloch' else jnp.float32
     with jax.enable_x64(kind == 'float64'):
         state = init_state((4, 4, 4), field_dtype=dtype)
@@ -248,8 +247,6 @@ def test_traced_electric_grouping(kind):
                 return yee.update_e_aniso(st, mat, eps, eps, eps, 1e-12, .001, **walls)
             if kind == 'inverse':
                 return yee.update_e_aniso_inv(st, mat, 1/eps, 1/eps, 1/eps, 1e-12, .001, **walls)
-            if kind == 'legacy':
-                return _update_e_local_nu_small_loss(st, ((eps,) * 3, (eps,) * 3), *inverse_duals)
             if kind == 'box':
                 return yee._update_e_box_small_loss(st, st, (0, 4, 0, 4, 0, 4), eps, eps, .001)
             return yee.update_e(st, mat, 1e-12, .001, stencil_order=4 if kind == 'fourth' else 2,

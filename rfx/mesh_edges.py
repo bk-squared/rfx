@@ -1063,6 +1063,8 @@ def sheet_continuation_masks(entries, periodic, shape):
     for entry in entries:
         if entry.sheet is not None:
             sheets.extend(with_joints(entry.sheet))
+        elif entry.kind == "compound":
+            sheets.extend(entry.parts)
         elif entry.kind == "volume":
             edges = entry.edges(periodic, shape)
             volume_edges = (tuple(m.copy() for m in edges) if volume_edges is None

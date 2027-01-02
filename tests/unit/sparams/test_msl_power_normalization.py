@@ -77,7 +77,8 @@ def _case(monkeypatch, *, equal=False, incident=INCIDENT):
         root_r = jnp.asarray(np.sqrt(references), dtype=dtype)[:, None, None]
         voltage, current = root_r * (a + b), (a - b) / root_r
         planes = {}
-        for entry in self._dft_planes:
+        from tests._msl_probe0 import vi_plant_entries
+        for entry in vi_plant_entries(self):
             match = names.fullmatch(entry.name)
             assert match is not None and entry.axis == "x"
             drive, port = int(match["drive"]), int(match["port"])

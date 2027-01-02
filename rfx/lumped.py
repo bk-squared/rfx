@@ -465,7 +465,7 @@ def _describe_spec(n, spec: LumpedRLCSpec) -> str:
 
 
 def refuse_unapplied_rlc_override(specs, override) -> None:
-    """Refuse an ``rlc_values_override`` entry the uniform forward would not apply.
+    """Refuse an ``rlc_values_override`` entry ``forward()`` would not apply.
 
     The element's topology is static: ``setup_rlc_materials`` folds R and C
     and ``build_rlc_meta`` sets ``has_inductor`` / ``has_capacitor`` from the

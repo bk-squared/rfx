@@ -105,7 +105,7 @@ def admit_msl_current_loop(sim, entries, spans, trace_planes):
 def admit_msl_mesh(sim):
     """Protect the launch, rear stub, full probe ladder and H neighbours."""
     from rfx.sources.msl_port import (
-        compute_msl_mode_profile, msl_cross_section_span, msl_port_from_entry,
+        msl_cross_section_span, msl_port_from_entry,
     )
 
     with jax.ensure_compile_time_eval():
@@ -125,11 +125,6 @@ def admit_msl_mesh(sim):
                 if entry.eps_r_sub is None:
                     raise TracedStructureRefusal(
                         "MSL with a traced transverse axis needs explicit eps_r_sub.")
-                cells = compute_msl_mode_profile(grid, port, float(entry.eps_r_sub))["cell_indices"]
-                for cell in cells:
-                    lo = min(lo, cell[span["width_idx"]])
-                    hi = max(hi, cell[span["width_idx"]])
-                    top = max(top, cell[span["normal_idx"]])
             protected = {
                 axis: along, width: slice(max(0, lo - 2), hi + 3),
                 span["normal_axis"]: slice(max(0, bottom - 1), top + 3),

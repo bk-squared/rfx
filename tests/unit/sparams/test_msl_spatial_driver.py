@@ -106,7 +106,8 @@ def _install_manufactured_backends(monkeypatch, sim, grid, profiles, direction, 
     def record(self, scale):
         """The plant is the physically stamped field because the DFT kernel stamps H at (n + 1/2) dt itself."""
         planes, registrations = {}, []
-        for entry in self._dft_planes:
+        from tests._msl_probe0 import vi_plant_entries
+        for entry in vi_plant_entries(self):
             assert entry.axis == direction[-1]
             point = [0.0, 0.0, 0.0]
             point[prop] = entry.coordinate

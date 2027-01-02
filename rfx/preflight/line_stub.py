@@ -190,6 +190,8 @@ def line_stub_findings(sim, grid=None, uninspectable=None) -> list[LineStubFindi
     findings = []
     for collection in ("_msl_ports", "_coaxial_ports"):
         for index, port in enumerate(getattr(sim, collection)):
+            if collection == "_msl_ports" and port.mode == "eigenmode":
+                continue
             point = list(map(float, port.position))
             lower, upper = point.copy(), point.copy()
             if collection == "_msl_ports":

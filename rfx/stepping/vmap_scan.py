@@ -5,10 +5,11 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 from rfx._host_limits import check_map_count
-from rfx.core.drives import StepDrives, drive_layout, inject_drives
+from rfx.core.drives import StepDrives, drive_layout, inject_drives, stored_samples
 from rfx.core.yee import MaterialArrays, init_state
 from rfx.measurement.accumulators import plane_metadata
 from rfx.probes.probes import DFTPlaneProbe
+from rfx.stepping.scan import step_scan
 from rfx._internal._uniform_specs import SourceSpec, ProbeSpec
 
 
@@ -78,14 +79,14 @@ def _build_vmap_scan_fn(
     use_pec_edges = pec_edge_masks is not None
     use_dft = len(dft_probes) > 0
     dft_meta = plane_metadata(dft_probes)
-    from rfx.measurement.accumulators import plane_carry, plane_sums
+    from rfx.measurement.accumulators import plane_carry, plane_sums, stored
     dft_acc_init = plane_carry(dft_probes, real_samples=True)
 
     if use_cpml:
         from rfx.boundaries.cpml import init_cpml, apply_cpml_e, apply_cpml_h
 
     if sources:
-        src_waveforms = jnp.stack([s.waveform for s in sources], axis=-1)
+        src_waveforms = jnp.stack([stored_samples(s.waveform) for s in sources], axis=-1)
     else:
         src_waveforms = jnp.zeros((n_steps, 0), dtype=jnp.float32)
 
@@ -118,7 +119,7 @@ def _build_vmap_scan_fn(
         from rfx.stepping.uniform_setup import make_core_step
         ctx = _StepContext(
             grid=grid, materials=materials, dt=dt, dx=dx, periodic=periodic,
-            pec_axes=pec_axes, stencil_order=2, use_fast_he=False,
+            pec_axes=pec_axes, stencil_order=2,
             use_cpml=use_cpml, use_tfsf=False,
             use_debye=False, use_lorentz=False, use_ntff=False,
             use_dft_planes=use_dft, use_flux_monitors=False,
@@ -164,9 +165,10 @@ def _build_vmap_scan_fn(
             init_carry["cpml"] = cpml_state_init
         if use_dft:
             init_carry["dft_planes"] = dft_acc_init
+            init_carry = stored(init_carry)
         if pad is not None:
             init_carry = vector_pad.pad_carry(init_carry, pad)
-        final_carry, time_series = jax.lax.scan(step_fn, init_carry, xs)
+        final_carry, time_series = step_scan(step_fn, init_carry, xs)
         final_dft_accs = plane_sums(
             final_carry.get("dft_planes", ()), dft_meta, dt, n_steps)
         return time_series, final_dft_accs

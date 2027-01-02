@@ -86,23 +86,15 @@ def test_segment_remat_independent_of_checkpoint(path):
         off = _compile(800, box=True, checkpoint=False, k=40, graded=True)[0]
         on = _compile(800, box=True, checkpoint=True, k=40, graded=True)[0]
         assert abs(off - on) <= .01 * on, (off, on)
-        sim, _, _, _ = _scene(graded=True)
-        with pytest.raises(NotImplementedError, match="uniform single-device"):
-            sim.forward(n_steps=8, checkpoint=False, checkpoint_segments=4, skip_preflight=True)
         jax.clear_caches()
     elif path == "distributed-graded":
-        from rfx.stepping import slab_graded_legacy_loop
-        from rfx.stepping import remat
-        runner = ast.parse(inspect.getsource(slab_graded_legacy_loop))
-        segmented = [node for node in ast.walk(runner) if isinstance(node, ast.If)
-                     and isinstance(node.test, ast.Name) and node.test.id == "use_segmented"]
-        assert any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                   and node.func.id == "segmented_scan" for branch in segmented
-                   for statement in branch.body for node in ast.walk(statement))
-        condition = next(node.value for node in ast.walk(runner) if isinstance(node, ast.Assign)
-                         and any(isinstance(t, ast.Name) and t.id == "use_segmented" for t in node.targets))
-        assert "checkpoint_every" in {node.id for node in ast.walk(condition) if isinstance(node, ast.Name)}
-        assert "checkpoint" not in {node.id for node in ast.walk(condition) if isinstance(node, ast.Name)}
+        from rfx.stepping import remat, slab_wrap
+        runner = ast.parse(inspect.getsource(slab_wrap.run_steps))
+        calls = [node for node in ast.walk(runner) if isinstance(node, ast.Call)
+                 and isinstance(node.func, ast.Name) and node.func.id == "segmented_scan"]
+        assert len(calls) == 1
+        read = {node.id for node in ast.walk(calls[0]) if isinstance(node, ast.Name)}
+        assert "checkpoint_every" in read and "checkpoint" not in read
         helper = ast.parse(inspect.getsource(remat.segmented_scan))
         assignment = next(node for node in helper.body[0].body if isinstance(node, ast.Assign)
                           and any(isinstance(t, ast.Name) and t.id == "body" for t in node.targets))
@@ -114,7 +106,15 @@ def test_segment_remat_independent_of_checkpoint(path):
         sim = Simulation(freq_max=7.5e9, domain=(.024,) * 3, dx=.0015,
                          boundary="cpml", cpml_layers=4)
         sim.add_source((.003, .012, .012), "ez", amplitude_kind="current")
-        for knobs in ({"checkpoint": True}, {"checkpoint_every": 4}, {"checkpoint_segments": 4}):
+        sim.add_probe((.009, .012, .012), "ez")
+
+        def forward(**knobs):
+            return sim.forward(n_steps=8, distributed=True, devices=jax.devices("cpu"),
+                               skip_preflight=True, **knobs)
+
+        for knobs in ({"checkpoint": True}, {"checkpoint_segments": 4}):
             with pytest.raises(NotImplementedError, match="checkpoint"):
-                sim.forward(n_steps=8, distributed=True, devices=jax.devices("cpu"),
-                            skip_preflight=True, **knobs)
+                forward(**knobs)
+        records = [forward(**knobs).time_series for knobs in ({}, {"checkpoint_every": 4})]
+        _bit_identical(*records)
+        assert np.any(np.asarray(records[0]) != 0)

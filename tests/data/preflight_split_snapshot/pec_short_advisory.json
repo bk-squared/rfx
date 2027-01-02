@@ -14,7 +14,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_pec_realization"
+        "source": "_validate_cfg_pec_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "port_evanescent",
@@ -36,7 +38,11 @@
           6.745
         ],
         "severity": "warning",
-        "source": "_check_waveguide_port_evanescent"
+        "source": "_check_waveguide_port_evanescent",
+        "subject_names": {
+          "waveguide_port[0]": "left"
+        },
+        "values": {}
       },
       {
         "code": "port_evanescent",
@@ -58,7 +64,11 @@
           6.745
         ],
         "severity": "warning",
-        "source": "_check_waveguide_port_evanescent"
+        "source": "_check_waveguide_port_evanescent",
+        "subject_names": {
+          "waveguide_port[1]": "right"
+        },
+        "values": {}
       }
     ],
     "n_errors": 0,

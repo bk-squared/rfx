@@ -229,8 +229,7 @@ def sheet_current(sim: Any, sheet: int | str, freqs: Any) -> Callable[[Any], She
     normal_width = e_dual_spacings(cells[axis])[index]
     rows = {a: slice(*window[a]) for a in tangential}
     widths = {a: _widths(cells[a], periodic[a]) for a in tangential}
-    spacing = tuple(np.ones((1, 1, 1)) if a == axis else _on_axis(normal_width * widths[a][1][rows[a]], a)
-                    for a in range(3))
+    spacing = tuple(np.ones(1) if a == axis else normal_width * widths[a][1][rows[a]] for a in range(3))
     nodes = {a: np.array([float(grid.node_of(a, i)) for i in range(*window[a])]) for a in tangential}
     coordinates = tuple(tuple(nodes[a] + (.5 * cells[a][rows[a]] if a == c else 0.) for a in tangential)
                         for c in tangential)
@@ -294,8 +293,7 @@ def sheet_current(sim: Any, sheet: int | str, freqs: Any) -> Callable[[Any], She
         for c in range(3):
             pair = [probes.get((c, k)) for k in (index - 1, index)]
             fields.append(jnp.stack([zero if p is None else p.accumulator for p in pair], axis=axis + 1))
-        curl = jax.vmap(lambda hx, hy, hz: curl_h(hx, hy, hz, None, boundary.periodic, boundary=boundary,
-                                                  inv_spacing=spacing))(*fields)
+        curl = jax.vmap(lambda hx, hy, hz: curl_h(hx, hy, hz, spacing, boundary=boundary))(*fields)
         density = tuple(jnp.where(jnp.squeeze(m, axis=axis), jnp.take(curl[c], 1, axis=axis + 1), 0)
                         for c, m in zip(tangential, metal))
         return SheetCurrent(freqs, ("xyz"[tangential[0]], "xyz"[tangential[1]]), density,

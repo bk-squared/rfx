@@ -2,7 +2,7 @@
 
 The default S of a lumped or wire port is referred to the port itself and to
 its declared resistance. This module measures port waves at reference planes
-on the line instead, referred to the measured line impedance, for the whole
+on the line instead, referred to the line impedance, for the whole
 opted S-matrix block when at least two ports opt in. On a uniform line
 ``(|f|^2 - |b|^2)/Re(Zc)`` agreed with the flux through a closed box within
 1.2 % at all 9 bins.
@@ -24,13 +24,20 @@ Method (conventions anchored by that closed-box flux measurement):
   applying ``exp(+j*omega*dt/2)`` relative to E exactly once.  Comparator anchor: this
   collapses the receive-cell Ohm-law phase from +0.008..+0.018 to ~0
   (measured).
-* Forward/backward split with a MEASURED two-plane line-invariant
+* Line impedance and propagation constant from the line's own discrete mode,
+  solved on the realized section at the near plane
+  (``rfx.measurement.wire_line``), so S does not depend on the standing wave
+  at the planes. The two planes then only check the line: the waves of the
+  near one, carried to the far one, must be the waves there.
+* Where the section has no such solve (its reason is in a warning) or a
+  frequency has no mode: forward/backward split with a MEASURED two-plane line-invariant
   ``Zc^2 = (V1^2 - V2^2)/(I1^2 - I2^2)`` (exact for any load on a uniform
   line; measured 47.9-48.6 ohm on the canonical thru — never assume the
   port's nominal 50 ohm).  The opt-in therefore registers TWO planes per
   port: the reference plane at N cells outboard and a second plane at 2N
-  cells outboard.
-* Phase-only de-embedding to the port plane with MEASURED beta from the
+  cells outboard. For a total reflection it is 0/0 where the middle of the
+  planes is a whole number of quarter wavelengths from the load. De-embedding
+  to the port plane is phase-only there, with MEASURED beta from the
   same two planes (slow-wave beta/(w/c) = 1.048-1.061 measured on the
   canonical thru — far above numerical-dispersion class, so an analytic
   beta would be wrong).  Magnitude-neutral by construction.
@@ -48,7 +55,11 @@ DFT kernel as the port-cell accumulators).
 
 ``_BETA_WRAP_GUARD_FRACTION`` is a chosen safety margin below pi, where the
 two-plane phase ``|beta|*N*dx`` is exactly ambiguous, and is not a measured
-constant.
+constant. It applies to the measured line only.
+
+``_PLANES_APART`` lies between the misses measured with a board or gap of 2
+cells: 2.0 to 4.3 % at N=3, at most 0.93 % at N=10 and 0.77 % at N=14. The error of S11 of a
+short was 1.3 to 3 times the miss.
 """
 
 from __future__ import annotations
@@ -72,6 +83,8 @@ _AXIS_OF_NAME = {"x": 0, "y": 1, "z": 2}
 _ZC_IM_RE_WARN_RATIO = 0.03
 
 _BETA_WRAP_GUARD_FRACTION = 0.9
+
+_PLANES_APART = 0.01
 
 
 class WireRefPlaneSpec(NamedTuple):
@@ -487,10 +500,36 @@ def _judge_plane_line(port, separation, zc, beta):
             "frequency — both are known at extraction time.")
 
 
-def _plane_block(plane_v, plane_im, plane_ip, opted, offsets, signs, freqs, dt, dx, *, diagnostics=None, xp=np):
+def _planes_apart(near, far, beta, separation, xp=np):
+    """Distance between the wave pair at the far plane and the near one carried there, over the size of the near one."""
+    (out, back), (far_out, far_back) = near, far
+    miss = (abs(far_out - out * exp_j(beta, separation, unit=-1j, xp=xp)) ** 2
+            + abs(far_back - back * exp_j(beta, separation, xp=xp)) ** 2)
+    size = abs(out) ** 2 + abs(back) ** 2
+    return xp.sqrt(miss / xp.where(size > 0, size, xp.ones_like(size)))
+
+
+def _judge_planes_apart(port, freqs, apart):
+    freqs, apart = np.asarray(freqs), np.asarray(apart)
+    over = apart > _PLANES_APART
+    if not over.any():
+        return
+    at = freqs[np.nonzero(over)[-1]] / 1e9
+    warnings.warn(
+        f"reference-plane port {port}: from {at.min():.4g} to {at.max():.4g} GHz the waves at its two planes do not "
+        f"belong to one uniform line: carried from the near plane to the far one with the solved propagation constant "
+        f"they miss by up to {100 * apart.max():.2g} % of their size (allowed {100 * _PLANES_APART:.2g} %), and S is "
+        "off by as much or by several times that. Mostly the near field of the port, or of a part beside the line, "
+        "reaches the planes. Increase reference_plane_cells or move the part.", AccuracyWarning, stacklevel=user_stacklevel())
+
+
+def _plane_block(plane_v, plane_im, plane_ip, opted, offsets, signs, freqs, dt, dx, *, diagnostics=None, xp=np,
+                 lines=None):
     """S of the opted ports from their plane waves, ``B A^-1`` per bin, and A.
 
     ``run()`` calls it on host arrays, ``forward()`` on its own records with ``xp=jax.numpy`` when they are traced.
+    ``lines`` holds the impedance and wavenumber solved on a port's section; a port without one is measured from its
+    two planes. A bin in which a drive has sent no wave to any plane is NaN: the record ended before.
     """
     from rfx._traced_check import traced_check
     zc, beta = {}, {}
@@ -501,11 +540,25 @@ def _plane_block(plane_v, plane_im, plane_ip, opted, offsets, signs, freqs, dt, 
                 refplane_centered_current(plane_im[j, p, slot], plane_ip[j, p, slot], freqs, dt, xp))
     for p in opted:
         (v1, i1), (v2, i2) = pair(p, p, 0), pair(p, p, 1)
-        zc[p] = refplane_zc_two_plane(v1, i1, v2, i2, xp)
+
+        def measured(v1, i1, v2, i2, p=p):
+            z = refplane_zc_two_plane(v1, i1, v2, i2, xp)
+            q = refplane_beta(refplane_split(v1, i1, z, signs[p], xp)[0],
+                              refplane_split(v2, i2, z, signs[p], xp)[0], lengths[p], xp)
+            traced_check("wire reference planes", "measured line", _judge_plane_line, p, lengths[p], z, q)
+            return z, q
+        if lines and p in lines:
+            from rfx.measurement.wire_line import line_or_planes
+            zc[p], beta[p] = line_or_planes(lines[p], (v1, i1, v2, i2), signs[p], measured, xp)
+        else:
+            zc[p], beta[p] = measured(v1, i1, v2, i2)
         near = refplane_split(v1, i1, zc[p], signs[p], xp)
         far = refplane_split(v2, i2, zc[p], signs[p], xp)
-        beta[p] = refplane_beta(near[0], far[0], lengths[p], xp)
-        traced_check("wire reference planes", "measured line", _judge_plane_line, p, lengths[p], zc[p], beta[p])
+        if lines and p in lines:
+            apart = _planes_apart(near, far, beta[p], lengths[p], xp)
+            traced_check("wire reference planes", "waves at the two planes", _judge_planes_apart, p, freqs, apart)
+            if diagnostics is not None:
+                diagnostics["planes_apart"][p] = apart
         if diagnostics is not None:
             diagnostics["zc"][p], diagnostics["beta"][p] = zc[p], beta[p]
             diagnostics["plane_waves"][(p, p, 0)], diagnostics["plane_waves"][(p, p, 1)] = near, far
@@ -522,18 +575,20 @@ def _plane_block(plane_v, plane_im, plane_ip, opted, offsets, signs, freqs, dt, 
             incoming.append(back * exp_j(beta[i], lengths[i], unit=-1j, xp=xp) / xp.sqrt(zc[i].real))
     n = len(opted)
     A, B = (xp.stack(rows, axis=-1).reshape(-1, n, n).swapaxes(-1, -2) for rows in (outgoing, incoming))
+    A = xp.where(xp.all(A == 0, axis=-2, keepdims=True), xp.asarray(xp.nan, A.dtype), A)
     block = xp.linalg.solve(A.swapaxes(-1, -2), B.swapaxes(-1, -2))
     return block, A
 
 
-def plane_s_from_records(drives, freqs, dt, dx):
+def plane_s_from_records(drives, freqs, dt, dx, lines=None):
     """S of wire ports that all have reference planes, from one plane record per drive in S order.
 
     Each drive is read in units of its own voltage, bin by bin, which cancels in S and in the line impedance: the
     derivative of that impedance divides by the fourth power of the currents, below the float32 range in SI units.
     """
     from rfx.core.jax_utils import is_tracer
-    xp = jnp if any(is_tracer(value) for records in drives for _, values in records for value in values) else np
+    xp = jnp if any(map(is_tracer, jax.tree_util.tree_leaves(
+        ([values for records in drives for _, values in records], lines)))) else np
     n = len(drives)
     offsets, signs, table = [0] * n, [0] * n, {}
     for j, records in enumerate(drives):
@@ -550,7 +605,7 @@ def plane_s_from_records(drives, freqs, dt, dx):
         unit = 1. / xp.where(size > 0., size, 1.)
         for part in (voltage, before, after):
             part.update({key: _spectrum(value, xp) * unit for key, value in part.items() if key[0] == j})
-    block, _ = _plane_block(voltage, before, after, list(range(n)), offsets, signs, freqs, dt, dx, xp=xp)
+    block, _ = _plane_block(voltage, before, after, list(range(n)), offsets, signs, freqs, dt, dx, xp=xp, lines=lines)
     dtype = jnp.result_type(drives[0][0][1][0], jnp.complex64)
     return jnp.asarray(block.transpose(2, 1, 0), dtype=dtype)
 
@@ -573,6 +628,7 @@ def decompose_wire_s_matrix_with_reference_planes(
     return_line_diagnostics: bool = False,
     _drive_fields=None,
     v_ref=None,
+    lines=None,
 ):
     """Shared plane-aware wire S-matrix decomposition (driver + eager entry).
 
@@ -586,8 +642,10 @@ def decompose_wire_s_matrix_with_reference_planes(
         B[i, j] = incoming(plane i0, pass j) * exp(-j*beta_i*N_i*dx) / sqrt(Re Zc_i)
         S_opted = B A^-1  (solved per frequency bin)
 
-    Zc_p and beta_p are measured per port from its OWN drive pass (the
-    strongest local signal; the two-plane invariant holds for any load).
+    Zc_p and beta_p come from ``lines``, the mode solved on the port's section.
+    A port or bin without one is measured from its OWN drive pass (the
+    strongest local signal); that measurement fails for a total reflection
+    where the middle of the planes is a whole number of quarter wavelengths away.
     Entries outside the opted block retain the legacy decomposition.
 
     Parameters
@@ -626,11 +684,11 @@ def decompose_wire_s_matrix_with_reference_planes(
     n_ports = S.shape[0]
     opted = [p for p in range(n_ports) if bool(plane_enabled[p])]
     diagnostics: dict = {"zc": {}, "beta": {}, "opted": tuple(opted),
-                         "plane_waves": {}, "gamma_far": {}}
+                         "plane_waves": {}, "gamma_far": {}, "planes_apart": {}}
     if len(opted) >= 2:
         block, A = _plane_block(
             plane_v, plane_im, plane_ip, opted, plane_offsets, outboard_signs, freqs, dt, dx,
-            diagnostics=diagnostics)
+            diagnostics=diagnostics, lines=lines)
         S[np.ix_(opted, opted, np.arange(S.shape[2]))] = block.transpose(2, 1, 0)
         if _drive_fields is not None:
             from rfx.measurement.drive_fields import reference_plane_fields

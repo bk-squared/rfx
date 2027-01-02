@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
 from pathlib import Path
 
+import jax
 import numpy as np
 
 
@@ -206,20 +207,36 @@ def _paint_kind(sim, entry) -> str:
     """How the solver paints a shape: metal joins, any other material replaces, vacuum clears."""
     from rfx.core.jax_utils import is_tracer
     from rfx._internal._precision import resolve_coefficient_dtype
+    from rfx._traced_check import traced_check
+    from rfx.errors import RfxRefusal
     from rfx.materials.library import MATERIAL_LIBRARY
     from rfx.model.materials import assembled_as_pec
 
     if assembled_as_pec(sim, entry):
         return "metal"
     mat = sim._resolve_material(entry.material_name)
-    values = (mat.eps_r, mat.mu_r, mat.sigma, mat.chi3)
-    if mat.debye_poles or mat.lorentz_poles or any(map(is_tracer, values)):
+    if mat.debye_poles or mat.lorentz_poles:
         return "body"
+    values = [jax.lax.stop_gradient(value) if is_tracer(value) else value
+              for value in (mat.eps_r, mat.mu_r, mat.sigma, mat.chi3)]
     air = MATERIAL_LIBRARY["air"]
     vacuums = ((1., 1., 0., 0.), (air["eps_r"], 1., air["sigma"], 0.))
     dtype = resolve_coefficient_dtype(sim._precision)
-    clear = np.any(np.all(np.asarray(values, dtype=dtype) == np.asarray(vacuums, dtype=dtype), axis=1))
-    return "vacuum" if clear else "body"
+
+    def clear(*numbers):
+        return np.any(np.all(np.asarray(numbers, dtype=dtype) == np.asarray(vacuums, dtype=dtype), axis=1))
+
+    if not any(map(is_tracer, values)):
+        return "vacuum" if clear(*map(np.asarray, values)) else "body"
+
+    def still_a_body(*numbers):
+        if clear(*map(np.asarray, numbers)):
+            raise RfxRefusal(
+                f"export_geometry_sdf: material {entry.material_name!r} is vacuum at this value, so its shape is a hole. "
+                "jax.jit or jax.vmap hid the value and the shape was exported as a body; call the export outside the transform.")
+
+    traced_check("export_geometry_sdf", f"material {entry.material_name!r}", still_a_body, *values)
+    return "body"
 
 
 def _painted(masks, shape) -> np.ndarray:
@@ -255,6 +272,21 @@ def _with_samples_behind_walls(sim, occupied, samplers, lines, sampling):
     return full, tuple(inner)
 
 
+def _refuse_traced_size(sim, resolution):
+    """Refuse a traced size, position or resolution: inside-or-outside samples have no derivative by them."""
+    from rfx._traced_inputs import NonDifferentiableEntry, _has_tracer, _value_rows
+    from rfx.geometry.composite import entry_labels
+
+    inputs = [("resolution", resolution)]
+    inputs += [(f"the shape of {label}", entry.shape) for label, entry in zip(entry_labels(sim), sim._geometry)]
+    for name, value in inputs:
+        if _has_tracer(value, value_rows=_value_rows(value)):
+            raise NonDifferentiableEntry(
+                f"export_geometry_sdf: {name} is traced. The distances come from samples that are inside or outside a "
+                "shape, so their derivative by a size or a position would be zero. Call the export with plain numbers "
+                "outside the JAX transform, and take a difference between two sizes for a slope.")
+
+
 def export_geometry_sdf(
     sim: Simulation,
     *,
@@ -279,6 +311,8 @@ def export_geometry_sdf(
 
     This is suitable as input to geometry-conditioned neural operators
     (e.g., DeepONet, Fourier Neural Operator).
+
+    A size, a position or the ``resolution`` traced by ``jax.grad`` or another transform is refused by name.
 
     **Sheets.** A conductor declared as a sheet — ``add_thin_conductor``,
     or a zero-thickness PEC Box, which is the same declaration (lattice
@@ -320,6 +354,7 @@ def export_geometry_sdf(
             "index, so their position is undefined on the exporter's own lattice"
         )
 
+    _refuse_traced_size(sim, resolution)
     if getattr(sim, "_coaxial_ports", ()):
         raise ValueError(
             "export_geometry_sdf does not export coaxial port conductors; "

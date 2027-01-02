@@ -29,6 +29,7 @@ def calculator_plan(grid, n_steps, *, probes, planes, flux_monitors=(),
 
 
 def coax_plane_voltages(result, owner):
+    """The voltage ladder of one coax or microstrip owner, ``(steps, planes)``."""
     from .port_time import recorded_values
     record = next((record for record in getattr(result, "sparam_time_records", None) or ()
                    if record.id == owner.id), None)

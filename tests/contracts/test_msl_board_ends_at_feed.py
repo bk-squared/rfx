@@ -46,14 +46,17 @@ def _close(actual, expected):
 
 @pytest.mark.parametrize("along,graded", [("x", False), ("y", False), ("x", True)])
 def test_board_that_ends_at_its_feeds_is_read_as_the_board(along, graded):
+    """The equal boards are compared on a short record. The equal ends need a settled one: both ports read H half a
+    cell beyond E on the same side, so S11 and S22 of a record cut at 400 steps differ by 1.2e-3."""
     with jax.enable_x64():
-        def solve(reference):
-            return _board(reference, along=along, graded=graded).compute_msl_s_matrix(freqs=FREQS, n_steps=400).S
+        def solve(reference, n_steps=400):
+            return np.asarray(_board(reference, along=along, graded=graded).compute_msl_s_matrix(
+                freqs=FREQS, n_steps=n_steps).S)
 
-        drawn = np.asarray(solve(None))
-        _close(drawn, solve(EPS))
+        _close(solve(None), solve(EPS))
         if not graded:
-            _close(drawn[0, 0], drawn[1, 1])
+            settled = solve(None, n_steps=8000)
+            _close(settled[0, 0], settled[1, 1])
 
 
 def test_mixed_calculator_reads_the_board():

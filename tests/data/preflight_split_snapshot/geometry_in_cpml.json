@@ -11,7 +11,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_geometry_in_cpml"
+        "source": "_validate_cfg_geometry_in_cpml",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "lossless_q",
@@ -23,7 +25,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_lossless_resonator_in_absorber"
+        "source": "_validate_cfg_lossless_resonator_in_absorber",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "thin_absorber",
@@ -49,7 +53,9 @@
           16.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_thin_absorber"
+        "source": "_validate_cfg_thin_absorber",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

@@ -30,7 +30,9 @@ from rfx.measurement.plane_records import init_plane_records
 import jax
 import jax.numpy as jnp
 
-from rfx.stepping.scan import recorded_scan
+from rfx.measurement.accumulators import stored
+from rfx.stepping.plane_blocks import plane_scan
+from rfx.stepping.scan import recorded_scan, step_scan
 from rfx.core.yee import MaterialArrays
 from rfx.measurement.decay import make_field_decay_stop, refuse_radiated_flux_stop
 from rfx.measurement import (
@@ -242,7 +244,7 @@ def prepare_loop(
         aniso_eps=aniso_eps,
         sheet_impedance=sheet_impedance,
         design_box=design_box,
-        measurement=measurement, field_dtype=field_dtype,
+        measurement=measurement, field_dtype=field_dtype, checkpoint=checkpoint,
     )
     del materials
     step_fn = setup.step_fn
@@ -265,7 +267,7 @@ def prepare_loop(
     xs = commit_scan_rows(xs, carry_init)
     return GradedLoop(
         grid=grid, n_steps=n_steps, setup=setup, step_fn=step_fn,
-        carry_init=carry_init, xs=xs, n_warmup=n_warmup, checkpoint=checkpoint,
+        carry_init=carry_init, xs=xs, n_warmup=n_warmup, checkpoint=setup.checkpoint,
         checkpoint_every=checkpoint_every, snapshot=snapshot,
         energy_plan=energy_plan,
     )
@@ -278,6 +280,9 @@ def scan_loop(loop: GradedLoop, *, progress: tuple[int, str] | None = None,
     n_steps, n_warmup = loop.n_steps, loop.n_warmup
     checkpoint, checkpoint_every = loop.checkpoint, loop.checkpoint_every
     snapshot = loop.snapshot
+    in_one = not n_warmup and snapshot is None and progress is None and checkpoint_every is None
+    if not in_one:
+        carry_init = stored(carry_init)
 
     if n_warmup > 0:
         if n_warmup >= n_steps:
@@ -317,7 +322,8 @@ def scan_loop(loop: GradedLoop, *, progress: tuple[int, str] | None = None,
         )
     else:
         body = jax.checkpoint(step_fn) if checkpoint else step_fn
-        final, opt_ys = recorded_scan(body, carry_init, xs)
+        final, opt_ys = (plane_scan(body, carry_init, xs, loop.setup.dft_meta, loop.setup.dt, loop.setup.invariants)
+                         if in_one else recorded_scan(body, carry_init, xs))
     if warmup_ys is not None:
         time_series = jnp.concatenate([warmup_ys, opt_ys], axis=0)
     else:
@@ -490,7 +496,7 @@ def run_nonuniform_until_decay(
     waveguide_ports = list(setup.waveguide_meta)
     if callable(echo_bound) and not isinstance(echo_bound, Mapping):
         echo_bound = echo_bound(setup.waveguide_meta)
-    carry = setup.carry_init
+    carry = stored(setup.carry_init)
     init_plane_records(carry, dft_planes, record_dft, max_steps)
     init_graded_records(carry, max_steps, setup)
     setup = setup._replace(carry_init={})
@@ -518,7 +524,7 @@ def run_nonuniform_until_decay(
     @jax.jit
     def _stop_side_step(carry_in, xs, inv_args):
         step = partial(step_fn_inv, invariants=inv_rebuild(inv_args))
-        return jax.lax.scan(step, carry_in, xs)
+        return step_scan(step, carry_in, xs)
 
     use_flux_stop = radiated_flux_box is not None
     if use_flux_stop:

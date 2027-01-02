@@ -26,6 +26,7 @@ LANES = {
     "api": "distributed multi-device run()",
     "v2": "distributed (v2) runner",
 }
+SLAB_STEP = "(the distributed slab step)"
 
 
 def _mixed_lorentz_admission_scene(eps_r=2.0):
@@ -228,7 +229,7 @@ def _run(sim, entry, **kwargs):
                                           **kwargs)
 
 
-def _assert_refused(sim, entry, *features, **kwargs):
+def _assert_refused(sim, entry, *features, where="rfx.runners.", **kwargs):
     with pytest.raises(NotImplementedError) as exc:
         _run(sim, entry, **kwargs)
     message = str(exc.value)
@@ -237,7 +238,7 @@ def _assert_refused(sim, entry, *features, **kwargs):
     else:
         remedy = "call sim.run(...) without devices= instead of calling this runner"
         assert "omit devices=..." not in message, message
-    for feature in (*features, LANES[entry], remedy, "rfx.runners."):
+    for feature in (*features, LANES[entry], remedy, where):
         assert feature in message, message
 
 
@@ -255,7 +256,7 @@ def test_periodic_boundaries_are_refused(entry, declaration):
         )
         sim = _build(entry=entry, boundary=spec)
     assert sim._periodic_axes == "y"
-    _assert_refused(sim, entry, "periodic", "'y'", "non-periodic wall")
+    _assert_refused(sim, entry, "periodic", "'y'", "non-periodic wall", where=SLAB_STEP)
 
 
 @pytest.mark.parametrize("entry", ENTRIES)
@@ -308,9 +309,9 @@ def test_explicit_bloch_phase_is_refused():
             sim, lane="direct helper", bloch=phase)
     assert ("call sim.run(...) without devices= instead of calling this runner"
             in str(exc.value))
-    _assert_refused(_build(entry="v2"), "v2", "Bloch", bloch=phase)
+    _assert_refused(_build(entry="v2"), "v2", "Bloch", where=SLAB_STEP, bloch=phase)
     sim._bloch = phase
-    _assert_refused(sim, "api", "Bloch")
+    _assert_refused(sim, "api", "Bloch", where=SLAB_STEP)
 
 
 @pytest.mark.parametrize("entry", ENTRIES)
@@ -395,7 +396,7 @@ def test_msl_named_refusals(lane, entry):
 
     sim = build_scene("T1" + ("_graded" if lane == "graded" else ""),
                       mode="eigenmode").sim
-    reason = "magnetic-source channel"
+    reason = "transverse current sheet on one device"
     with pytest.raises(NotImplementedError, match=reason) as error:
         kwargs = dict(n_steps=2, devices=_devices(), skip_preflight=True)
         if entry == "run_eigenmode":
@@ -430,15 +431,6 @@ def test_msl_passive_port_s_scan_refused():
     with pytest.raises(NotImplementedError, match="does not measure microstrip ports"):
         compute_lumped_wire_s_matrix_via_scan(
             sim, [10e9], n_steps=2, devices=_devices(), skip_preflight=True)
-
-
-def test_msl_graded_pmc_refused():
-    from tests.unit.runners._msl_multidevice_scene import build_scene
-
-    sim = build_scene("T1_graded").sim
-    sim._boundary_spec = BoundarySpec(x=Boundary(lo="pmc", hi="cpml"), y="cpml", z="cpml")
-    with pytest.raises(NotImplementedError, match="Graded multi-device ports require the wrapped step"):
-        sim.run(n_steps=2, devices=_devices(), compute_s_params=False, skip_preflight=True)
 
 
 @pytest.mark.parametrize("entry", ENTRIES)
@@ -724,7 +716,7 @@ def test_msl_forward_is_carried(lane):
     np.testing.assert_array_equal(actual, expected)
 
 
-@pytest.mark.parametrize("name", ["design_box", "checkpoint_every"])
+@pytest.mark.parametrize("name", ["design_box", "checkpoint_segments"])
 def test_msl_uniform_forward_design_refusals(name):
     from tests.unit.runners._msl_multidevice_scene import build_scene
     sim = build_scene('T1A', excite_all=True).sim

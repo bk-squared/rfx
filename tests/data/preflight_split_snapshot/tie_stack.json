@@ -14,7 +14,9 @@
           4.0
         ],
         "severity": "warning",
-        "source": "_validate_thin_metal_on_nu_mesh"
+        "source": "_validate_thin_metal_on_nu_mesh",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "thin_metal_nu_mesh",
@@ -29,14 +31,18 @@
           5.0
         ],
         "severity": "warning",
-        "source": "_validate_thin_metal_on_nu_mesh"
+        "source": "_validate_thin_metal_on_nu_mesh",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "no_sources",
         "loc": null,
         "numbers": [],
         "severity": "warning",
-        "source": "_validate_cfg_no_sources"
+        "source": "_validate_cfg_no_sources",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "nu_grading_ratio_beyond_validated_cap",
@@ -53,7 +59,9 @@
           1.4
         ],
         "severity": "warning",
-        "source": "_validate_cfg_multiband_grading"
+        "source": "_validate_cfg_multiband_grading",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "graded_box_rasterization",
@@ -65,7 +73,9 @@
           1.9
         ],
         "severity": "warning",
-        "source": "_validate_cfg_graded_box_rasterization"
+        "source": "_validate_cfg_graded_box_rasterization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "lossless_q",
@@ -77,7 +87,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_lossless_resonator_in_absorber"
+        "source": "_validate_cfg_lossless_resonator_in_absorber",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_plane_realized",
@@ -101,7 +113,9 @@
           50.0
         ],
         "severity": "info",
-        "source": "_validate_cfg_pec_realization"
+        "source": "_validate_cfg_pec_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_plane_realized",
@@ -126,7 +140,9 @@
           21.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_pec_realization"
+        "source": "_validate_cfg_pec_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_effective_size",
@@ -183,7 +199,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "off_lattice_design_edges",
@@ -244,7 +262,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_cavity_electrical_thickness",
@@ -280,7 +300,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_sheet_cavity_thickness"
+        "source": "_validate_cfg_sheet_cavity_thickness",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_cavity_spacing",
@@ -301,7 +323,9 @@
           10.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_sheet_cavity_thickness"
+        "source": "_validate_cfg_sheet_cavity_thickness",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -341,7 +365,9 @@
           4.0
         ],
         "severity": "warning",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -379,7 +405,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

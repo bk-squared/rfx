@@ -49,12 +49,22 @@ class _DispatchPlan(NamedTuple):
 
 
 def admit_forward_checkpoints(sim, options):
-    """Check uniform rematerialization before the adjoint and snapshot admissions."""
+    """Check one-device rematerialization before the adjoint and snapshot admissions."""
     every = options["checkpoint_every"]
-    if every is not None and not options["distributed"] and not sim._uses_nonuniform_mesh:
+    if every is None or options["distributed"]:
+        return
+    if options["checkpoint_segments"] is not None:
+        raise ValueError("checkpoint_every and checkpoint_segments are mutually exclusive")
+    if not sim._uses_nonuniform_mesh:
         from rfx.stepping.segments import admit_uniform_checkpoint_every
         admit_uniform_checkpoint_every(every, checkpoint_segments=options["checkpoint_segments"],
                                        gradient=options["gradient"], snapshot=options["snapshot"])
+
+
+def forward_checkpoint(options):
+    """The step's checkpoint rule of one ``forward()`` call; None lets the device decide."""
+    from rfx.stepping import loop_constants
+    return loop_constants.forward_checkpoint(options)
 
 
 def _admitted_dispatch(select):
@@ -130,9 +140,10 @@ def _dispatch_plan(
                     edges=not (distributed or (devices is not None and len(devices) > 1)))
     admit_ntff(self, lane=f"{mode} dispatch")
     if getattr(self, '_ntff_witness', None) is not None:
-        if mode != 'run' or distributed or devices is not None or self._refinement is not None:
+        several = distributed or (devices is not None and len(devices) > 1)
+        if mode != 'run' or self._refinement is not None or (several and _run_is_traced(self)):
             from rfx.errors import RfxRefusal
-            raise RfxRefusal('ntff:witness-lane: concrete fixed-length single-device run required')
+            raise RfxRefusal('ntff:witness-lane: concrete fixed-length run required')
 
     from rfx.boundaries.tfsf import admit_simulation
     admit_simulation(self, material_overrides=tfsf_material_overrides)
@@ -168,14 +179,12 @@ def _dispatch_plan(
             self._precision == "float64" and lane in {"run_nonuniform", "fwd_nonuniform"}
         ):
             raise NotImplementedError(
-                f"precision={self._precision!r} is currently supported "
-                f"only on the uniform single-device lane; "
-                f"the {lane!r} lane does not thread field_dtype through "
-                "its runner and would silently run float32 fields "
-                "regardless of this setting. Use precision='float32' "
-                "(the default) here, or drop distributed=True / the "
-                "non-uniform mesh profile / refinement (subgridding) to "
-                "reach the uniform lane, where this knob is honoured."
+                f"precision={self._precision!r} is not supported on the "
+                f"{lane!r} lane. 'float64' runs on one device on a uniform "
+                "or a graded mesh, 'mixed' on one device on a uniform mesh "
+                "only, and neither with add_refinement(). Use "
+                "precision='float32' (the default), or a mesh and one device "
+                "that take this precision."
             )
 
     multi_device = (distributed if mode == "forward"
@@ -199,12 +208,11 @@ def _dispatch_plan(
         def _fwd_nu_n_steps() -> int:
             return self._nu_n_steps(num_periods)
 
-        if checkpoint_segments is not None and is_nonuniform:
+        if checkpoint_segments is not None and is_nonuniform and distributed:
             raise NotImplementedError(
-                "forward(checkpoint_segments=...) is currently wired only "
-                "on the uniform single-device forward path. "
-                "Drop checkpoint_segments or run on a uniform mesh without "
-                "distributed=True. NU support is tracked as a follow-up."
+                "forward(checkpoint_segments=...) runs on one device. With "
+                "distributed=True on a graded mesh use checkpoint_every, or "
+                "omit distributed=True."
             )
 
         if distributed:
@@ -294,6 +302,14 @@ def _staged_by_an_outer_trace() -> bool:
     """
     from rfx.core.jax_utils import is_tracer
     return is_tracer(jnp.zeros(()))
+
+
+def _run_is_traced(sim) -> bool:
+    """Whether a transform reaches this call: an outer compilation, whose set-up
+    region hides it from ``_staged_by_an_outer_trace``, or a traced declaration."""
+    from rfx._traced_inputs import _has_tracer
+    from rfx.core.jax_utils import _REGION
+    return _REGION.get() is not None or _staged_by_an_outer_trace() or _has_tracer(vars(sim))
 
 
 def _setup_evaluated_at_trace_time(*, distributed: bool) -> bool:

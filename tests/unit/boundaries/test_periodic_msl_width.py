@@ -101,7 +101,7 @@ def test_width_larger_than_period_is_refused():
 def test_periodic_microstrip_mode_aperture_is_refused(entry, mode):
     sim = microstrip_model(mode=mode)
     kwargs = {'compute_s_params': False} if entry == 'run' else {}
-    error, message = ((NotImplementedError, 'eigenmode') if mode == 'eigenmode'
+    error, message = ((NotImplementedError, 'msl_section_transverse_periodic') if mode == 'eigenmode'
                       else (ValueError, 'MSL mode/current aperture.*seam'))
     with pytest.raises(error, match=message):
         getattr(sim, entry)(n_steps=8, **kwargs)
@@ -122,10 +122,17 @@ def test_periodic_microstrip_current_aperture_is_refused(operation):
             register_msl_plane_probes(sim, port_index=0, freqs=np.array([10e9]))
 
 
-@pytest.mark.parametrize('short_trace,end', [(True, .006), (False, .0057)])
-def test_seam_column_requires_a_trace_conductor(short_trace, end):
-    """A width ending at 5.7 mm rounds to node 6 == 0, while its conductor footprint ends at node 5."""
-    sim = microstrip_model(short_trace=short_trace, end=end)
+def test_off_mesh_end_before_the_seam_loads_only_the_two_metal_nodes():
+    from rfx.sources.msl_port import _msl_yz_cells, msl_port_from_entry
+
+    sim = microstrip_model(end=.0057)
+    port = msl_port_from_entry(sim._msl_ports[0])
+    assert _msl_yz_cells(sim._build_grid(), port) == [(2, 4, 1), (2, 5, 1)]
+    sim.run(n_steps=8, compute_s_params=False)
+
+
+def test_seam_column_requires_a_trace_conductor():
+    sim = microstrip_model(short_trace=True)
     with pytest.raises(ValueError, match='trace'):
         sim.run(n_steps=8, compute_s_params=False)
 

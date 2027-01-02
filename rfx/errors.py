@@ -70,6 +70,13 @@ class RfxUnsupported(RfxRefusal, NotImplementedError):
     """A refusal of a feature combination rfx does not implement on this path."""
 
 
+class DesignBoxRefusal(RfxUnsupported):
+    """A design box cannot carry this model; a design written into the whole grid may.
+
+    A film, a wire with a radius or the ``kottke`` occupancy model in the box raises the refusal of that feature.
+    """
+
+
 class RfxWarning(UserWarning):
     """Base of every rfx warning except Python DeprecationWarning and FutureWarning."""
 

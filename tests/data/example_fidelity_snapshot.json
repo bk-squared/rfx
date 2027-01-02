@@ -153,7 +153,9 @@
           "loc": null,
           "numbers": [],
           "severity": "warning",
-          "source": null
+          "source": null,
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -344,7 +346,9 @@
             16.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_thin_absorber"
+          "source": "_validate_cfg_thin_absorber",
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -453,7 +457,9 @@
             16.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_thin_absorber"
+          "source": "_validate_cfg_thin_absorber",
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -785,7 +791,9 @@
             3.55
           ],
           "severity": "warning",
-          "source": "_validate_cfg_floating_single_cell_port"
+          "source": "_validate_cfg_floating_single_cell_port",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "lumped.terminal_contact_unavailable",
@@ -798,7 +806,9 @@
             2.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_lumped_terminal_contact"
+          "source": "_validate_cfg_lumped_terminal_contact",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "realization",
@@ -826,7 +836,9 @@
             -0.0005
           ],
           "severity": "warning",
-          "source": "judge_realization"
+          "source": "judge_realization",
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -1373,7 +1385,9 @@
           "loc": null,
           "numbers": [],
           "severity": "warning",
-          "source": "_validate_cfg_no_sources"
+          "source": "_validate_cfg_no_sources",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "thin_absorber",
@@ -1405,7 +1419,9 @@
             16.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_thin_absorber"
+          "source": "_validate_cfg_thin_absorber",
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -1704,7 +1720,9 @@
             0.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_lossless_resonator_in_absorber"
+          "source": "_validate_cfg_lossless_resonator_in_absorber",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "realization",
@@ -1737,7 +1755,9 @@
             1.38777878078e-17
           ],
           "severity": "warning",
-          "source": "judge_realization"
+          "source": "judge_realization",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "thin_conductor_thickness_unmodelled",
@@ -1754,7 +1774,9 @@
             40.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_thin_conductor_thickness"
+          "source": "_validate_cfg_thin_conductor_thickness",
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -2053,7 +2075,9 @@
             2.0
           ],
           "severity": "warning",
-          "source": "_validate_ntff_inverse_design"
+          "source": "_validate_ntff_inverse_design",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "ntff_small_ground_plane",
@@ -2074,7 +2098,9 @@
             1.4
           ],
           "severity": "warning",
-          "source": "_validate_ntff_small_ground_plane"
+          "source": "_validate_ntff_small_ground_plane",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "realization",
@@ -2107,7 +2133,9 @@
             1.38777878078e-17
           ],
           "severity": "warning",
-          "source": "judge_realization"
+          "source": "judge_realization",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "thin_conductor_thickness_unmodelled",
@@ -2124,7 +2152,9 @@
             40.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_thin_conductor_thickness"
+          "source": "_validate_cfg_thin_conductor_thickness",
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -2304,7 +2334,9 @@
             12.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_lumped_terminal_contact"
+          "source": "_validate_cfg_lumped_terminal_contact",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "thin_absorber",
@@ -2330,7 +2362,9 @@
             16.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_thin_absorber"
+          "source": "_validate_cfg_thin_absorber",
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -2432,7 +2466,9 @@
             12.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_lumped_terminal_contact"
+          "source": "_validate_cfg_lumped_terminal_contact",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "thin_absorber",
@@ -2458,7 +2494,9 @@
             16.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_thin_absorber"
+          "source": "_validate_cfg_thin_absorber",
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -2755,7 +2793,9 @@
             1.5
           ],
           "severity": "warning",
-          "source": "_validate_cfg_absorber_band"
+          "source": "_validate_cfg_absorber_band",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "line_stub_behind_port",
@@ -2775,7 +2815,87 @@
             16.0
           ],
           "severity": "warning",
-          "source": "line_stub_findings"
+          "source": "line_stub_findings",
+          "subject_names": {
+            "msl_port[0]": "left"
+          },
+          "values": {
+            "axis": {
+              "limit": null,
+              "unit": null,
+              "value": "x"
+            },
+            "band_hi_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 6000000000.0
+            },
+            "band_lo_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 0.0
+            },
+            "declared_overhang_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.00325
+            },
+            "effective_length_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.00352700497371
+            },
+            "end_extension_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.000364504973713
+            },
+            "eps_eff": {
+              "limit": null,
+              "unit": null,
+              "value": 2.40508510792
+            },
+            "fifth_frequency_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 68510860013.1
+            },
+            "frequency_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 13702172002.6
+            },
+            "mismatch": {
+              "limit": null,
+              "unit": null,
+              "value": ""
+            },
+            "overhang_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.0031625
+            },
+            "port_name": {
+              "limit": null,
+              "unit": null,
+              "value": "left"
+            },
+            "port_node_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.016
+            },
+            "relation": {
+              "limit": null,
+              "unit": null,
+              "value": "outside the refusal interval for the band you read"
+            },
+            "third_frequency_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 41106516007.8
+            }
+          }
         },
         {
           "code": "line_stub_behind_port",
@@ -2795,7 +2915,87 @@
             28.0
           ],
           "severity": "warning",
-          "source": "line_stub_findings"
+          "source": "line_stub_findings",
+          "subject_names": {
+            "msl_port[1]": "right"
+          },
+          "values": {
+            "axis": {
+              "limit": null,
+              "unit": null,
+              "value": "x"
+            },
+            "band_hi_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 6000000000.0
+            },
+            "band_lo_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 0.0
+            },
+            "declared_overhang_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.00325
+            },
+            "effective_length_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.00352700497371
+            },
+            "end_extension_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.000364504973713
+            },
+            "eps_eff": {
+              "limit": null,
+              "unit": null,
+              "value": 2.40508510792
+            },
+            "fifth_frequency_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 68510860013.1
+            },
+            "frequency_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 13702172002.6
+            },
+            "mismatch": {
+              "limit": null,
+              "unit": null,
+              "value": ""
+            },
+            "overhang_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.0031625
+            },
+            "port_name": {
+              "limit": null,
+              "unit": null,
+              "value": "right"
+            },
+            "port_node_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.028
+            },
+            "relation": {
+              "limit": null,
+              "unit": null,
+              "value": "outside the refusal interval for the band you read"
+            },
+            "third_frequency_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 41106516007.8
+            }
+          }
         },
         {
           "code": "msl_port_geometry",
@@ -2816,7 +3016,95 @@
             5.0
           ],
           "severity": "warning",
-          "source": "_check_msl_port_geometry"
+          "source": "_check_msl_port_geometry",
+          "subject_names": {},
+          "values": {
+            "port_0_direction": {
+              "limit": null,
+              "unit": null,
+              "value": "+x"
+            },
+            "port_0_first_probe_distance_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.005
+            },
+            "port_0_port_name": {
+              "limit": null,
+              "unit": null,
+              "value": "left"
+            },
+            "port_0_probe_intervals": {
+              "limit": null,
+              "unit": null,
+              "value": 4
+            },
+            "port_0_propagation_axis": {
+              "limit": null,
+              "unit": null,
+              "value": "x"
+            },
+            "port_0_runway_cell_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.00025
+            },
+            "port_0_runway_offset_cells": {
+              "limit": null,
+              "unit": null,
+              "value": 20
+            },
+            "port_0_runway_spacing_cells": {
+              "limit": null,
+              "unit": null,
+              "value": 3
+            },
+            "port_1_direction": {
+              "limit": null,
+              "unit": null,
+              "value": "-x"
+            },
+            "port_1_first_probe_distance_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.005
+            },
+            "port_1_port_name": {
+              "limit": null,
+              "unit": null,
+              "value": "right"
+            },
+            "port_1_probe_intervals": {
+              "limit": null,
+              "unit": null,
+              "value": 4
+            },
+            "port_1_propagation_axis": {
+              "limit": null,
+              "unit": null,
+              "value": "x"
+            },
+            "port_1_runway_cell_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.00025
+            },
+            "port_1_runway_offset_cells": {
+              "limit": null,
+              "unit": null,
+              "value": 20
+            },
+            "port_1_runway_spacing_cells": {
+              "limit": null,
+              "unit": null,
+              "value": 3
+            },
+            "port_count": {
+              "limit": null,
+              "unit": null,
+              "value": 2
+            }
+          }
         },
         {
           "code": "realization",
@@ -2849,7 +3137,9 @@
             4.33680868994e-19
           ],
           "severity": "warning",
-          "source": "judge_realization"
+          "source": "judge_realization",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "thin_absorber",
@@ -2881,7 +3171,9 @@
             16.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_thin_absorber"
+          "source": "_validate_cfg_thin_absorber",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "thin_conductor_thickness_unmodelled",
@@ -2898,7 +3190,9 @@
             40.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_thin_conductor_thickness"
+          "source": "_validate_cfg_thin_conductor_thickness",
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -2996,7 +3290,9 @@
             1.5
           ],
           "severity": "warning",
-          "source": "_validate_cfg_absorber_band"
+          "source": "_validate_cfg_absorber_band",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "thin_absorber",
@@ -3018,7 +3314,9 @@
             16.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_thin_absorber"
+          "source": "_validate_cfg_thin_absorber",
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -3181,7 +3479,9 @@
             2.42908981667
           ],
           "severity": "info",
-          "source": "judge_realization"
+          "source": "judge_realization",
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -3372,7 +3672,9 @@
             16.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_thin_absorber"
+          "source": "_validate_cfg_thin_absorber",
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -3446,7 +3748,9 @@
           "loc": null,
           "numbers": [],
           "severity": "warning",
-          "source": null
+          "source": null,
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -3606,7 +3910,9 @@
             0.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_lossless_resonator_in_absorber"
+          "source": "_validate_cfg_lossless_resonator_in_absorber",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "mesh_resolution",
@@ -3622,7 +3928,9 @@
             17.0
           ],
           "severity": "warning",
-          "source": "_validate_mesh_quality"
+          "source": "_validate_mesh_quality",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "mesh_resolution",
@@ -3638,7 +3946,9 @@
             17.0
           ],
           "severity": "warning",
-          "source": "_validate_mesh_quality"
+          "source": "_validate_mesh_quality",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "mesh_resolution",
@@ -3654,14 +3964,18 @@
             17.0
           ],
           "severity": "warning",
-          "source": "_validate_mesh_quality"
+          "source": "_validate_mesh_quality",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "tfsf_transverse_periodic",
           "loc": null,
           "numbers": [],
           "severity": "warning",
-          "source": null
+          "source": null,
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -4005,7 +4319,9 @@
             80.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_geometry_in_cpml"
+          "source": "_validate_cfg_geometry_in_cpml",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "geometry_in_absorber",
@@ -4017,7 +4333,9 @@
             0.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_geometry_in_cpml"
+          "source": "_validate_cfg_geometry_in_cpml",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "lossless_q",
@@ -4029,7 +4347,9 @@
             0.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_lossless_resonator_in_absorber"
+          "source": "_validate_cfg_lossless_resonator_in_absorber",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "mesh_resolution",
@@ -4043,7 +4363,9 @@
             1.0
           ],
           "severity": "warning",
-          "source": "_validate_mesh_quality"
+          "source": "_validate_mesh_quality",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "mesh_resolution",
@@ -4057,7 +4379,9 @@
             1.0
           ],
           "severity": "warning",
-          "source": "_validate_mesh_quality"
+          "source": "_validate_mesh_quality",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "mesh_resolution",
@@ -4071,7 +4395,9 @@
             1.0
           ],
           "severity": "warning",
-          "source": "_validate_mesh_quality"
+          "source": "_validate_mesh_quality",
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -4670,7 +4996,9 @@
             40.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_thin_conductor_thickness"
+          "source": "_validate_cfg_thin_conductor_thickness",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "thin_conductor_thickness_unmodelled",
@@ -4687,7 +5015,9 @@
             40.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_thin_conductor_thickness"
+          "source": "_validate_cfg_thin_conductor_thickness",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "thin_conductor_thickness_unmodelled",
@@ -4704,7 +5034,9 @@
             40.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_thin_conductor_thickness"
+          "source": "_validate_cfg_thin_conductor_thickness",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "thin_conductor_thickness_unmodelled",
@@ -4721,7 +5053,9 @@
             40.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_thin_conductor_thickness"
+          "source": "_validate_cfg_thin_conductor_thickness",
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -4880,7 +5214,9 @@
             2.0
           ],
           "severity": "warning",
-          "source": "_validate_ntff_inverse_design"
+          "source": "_validate_ntff_inverse_design",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "ntff_near_field",
@@ -4893,7 +5229,9 @@
             2.0
           ],
           "severity": "warning",
-          "source": "_validate_ntff_inverse_design"
+          "source": "_validate_ntff_inverse_design",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "ntff_near_field",
@@ -4906,7 +5244,9 @@
             2.0
           ],
           "severity": "warning",
-          "source": "_validate_ntff_inverse_design"
+          "source": "_validate_ntff_inverse_design",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "ntff_near_field",
@@ -4919,7 +5259,9 @@
             2.0
           ],
           "severity": "warning",
-          "source": "_validate_ntff_inverse_design"
+          "source": "_validate_ntff_inverse_design",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "ntff_small_ground_plane",
@@ -4940,7 +5282,9 @@
             1.4
           ],
           "severity": "warning",
-          "source": "_validate_ntff_small_ground_plane"
+          "source": "_validate_ntff_small_ground_plane",
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -5038,7 +5382,9 @@
             0.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_source_on_reflector_plane"
+          "source": "_validate_cfg_source_on_reflector_plane",
+          "subject_names": {},
+          "values": {}
         }
       ]
     },
@@ -5283,7 +5629,87 @@
             1.651
           ],
           "severity": "warning",
-          "source": "line_stub_findings"
+          "source": "line_stub_findings",
+          "subject_names": {
+            "msl_port[0]": "msl_0"
+          },
+          "values": {
+            "axis": {
+              "limit": null,
+              "unit": null,
+              "value": "x"
+            },
+            "band_hi_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 9000000000.0
+            },
+            "band_lo_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 0.0
+            },
+            "declared_overhang_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.0016
+            },
+            "effective_length_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.00175648084127
+            },
+            "end_extension_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.000105480841269
+            },
+            "eps_eff": {
+              "limit": null,
+              "unit": null,
+              "value": 2.86938622526
+            },
+            "fifth_frequency_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 125948440461.0
+            },
+            "frequency_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 25189688092.1
+            },
+            "mismatch": {
+              "limit": null,
+              "unit": null,
+              "value": ""
+            },
+            "overhang_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.001651
+            },
+            "port_name": {
+              "limit": null,
+              "unit": null,
+              "value": "msl_0"
+            },
+            "port_node_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.001651
+            },
+            "relation": {
+              "limit": null,
+              "unit": null,
+              "value": "outside the refusal interval for the band you read"
+            },
+            "third_frequency_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 75569064276.3
+            }
+          }
         },
         {
           "code": "line_stub_behind_port",
@@ -5304,7 +5730,87 @@
             31.623
           ],
           "severity": "warning",
-          "source": "line_stub_findings"
+          "source": "line_stub_findings",
+          "subject_names": {
+            "msl_port[1]": "msl_1"
+          },
+          "values": {
+            "axis": {
+              "limit": null,
+              "unit": null,
+              "value": "x"
+            },
+            "band_hi_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 9000000000.0
+            },
+            "band_lo_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 0.0
+            },
+            "declared_overhang_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.0016
+            },
+            "effective_length_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.00175648084127
+            },
+            "end_extension_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.000105480841269
+            },
+            "eps_eff": {
+              "limit": null,
+              "unit": null,
+              "value": 2.86938622526
+            },
+            "fifth_frequency_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 125948440461.0
+            },
+            "frequency_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 25189688092.1
+            },
+            "mismatch": {
+              "limit": null,
+              "unit": null,
+              "value": ""
+            },
+            "overhang_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.001651
+            },
+            "port_name": {
+              "limit": null,
+              "unit": null,
+              "value": "msl_1"
+            },
+            "port_node_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.031623
+            },
+            "relation": {
+              "limit": null,
+              "unit": null,
+              "value": "outside the refusal interval for the band you read"
+            },
+            "third_frequency_hz": {
+              "limit": null,
+              "unit": null,
+              "value": 75569064276.3
+            }
+          }
         },
         {
           "code": "lossless_q",
@@ -5317,7 +5823,9 @@
             0.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_lossless_resonator_in_absorber"
+          "source": "_validate_cfg_lossless_resonator_in_absorber",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "msl_port_geometry",
@@ -5340,7 +5848,77 @@
             32.0
           ],
           "severity": "warning",
-          "source": "_check_msl_port_geometry"
+          "source": "_check_msl_port_geometry",
+          "subject_names": {
+            "msl_port[0]": "msl_0"
+          },
+          "values": {
+            "conductor_gap_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.000254
+            },
+            "declared_ground_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.0
+            },
+            "declared_trace_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.000254
+            },
+            "ground_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.0
+            },
+            "material_extent_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.000254
+            },
+            "material_slots": {
+              "limit": null,
+              "unit": null,
+              "value": 2
+            },
+            "normal_axis": {
+              "limit": null,
+              "unit": null,
+              "value": "z"
+            },
+            "normal_intervals": {
+              "limit": null,
+              "unit": null,
+              "value": 2
+            },
+            "port_name": {
+              "limit": null,
+              "unit": null,
+              "value": "msl_0"
+            },
+            "recommended_cell_m": {
+              "limit": null,
+              "unit": null,
+              "value": 6.35e-05
+            },
+            "recommended_normal_intervals": {
+              "limit": null,
+              "unit": null,
+              "value": 4
+            },
+            "substrate_height_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.000254
+            },
+            "trace_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.000254
+            }
+          }
         },
         {
           "code": "msl_port_geometry",
@@ -5363,7 +5941,77 @@
             32.0
           ],
           "severity": "warning",
-          "source": "_check_msl_port_geometry"
+          "source": "_check_msl_port_geometry",
+          "subject_names": {
+            "msl_port[1]": "msl_1"
+          },
+          "values": {
+            "conductor_gap_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.000254
+            },
+            "declared_ground_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.0
+            },
+            "declared_trace_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.000254
+            },
+            "ground_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.0
+            },
+            "material_extent_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.000254
+            },
+            "material_slots": {
+              "limit": null,
+              "unit": null,
+              "value": 2
+            },
+            "normal_axis": {
+              "limit": null,
+              "unit": null,
+              "value": "z"
+            },
+            "normal_intervals": {
+              "limit": null,
+              "unit": null,
+              "value": 2
+            },
+            "port_name": {
+              "limit": null,
+              "unit": null,
+              "value": "msl_1"
+            },
+            "recommended_cell_m": {
+              "limit": null,
+              "unit": null,
+              "value": 6.35e-05
+            },
+            "recommended_normal_intervals": {
+              "limit": null,
+              "unit": null,
+              "value": 4
+            },
+            "substrate_height_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.000254
+            },
+            "trace_m": {
+              "limit": null,
+              "unit": null,
+              "value": 0.000254
+            }
+          }
         },
         {
           "code": "off_lattice_design_edges",
@@ -5392,14 +6040,18 @@
             0.0
           ],
           "severity": "warning",
-          "source": "_validate_cfg_off_lattice_design_edges"
+          "source": "_validate_cfg_off_lattice_design_edges",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "pec_faces_finite_pec",
           "loc": null,
           "numbers": [],
           "severity": "warning",
-          "source": "_validate_cfg_pec_faces_with_finite_pec"
+          "source": "_validate_cfg_pec_faces_with_finite_pec",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "realization",
@@ -5411,7 +6063,9 @@
             1.27591706539
           ],
           "severity": "info",
-          "source": "judge_realization"
+          "source": "judge_realization",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "realization",
@@ -5439,7 +6093,9 @@
             0.0
           ],
           "severity": "warning",
-          "source": "judge_realization"
+          "source": "judge_realization",
+          "subject_names": {},
+          "values": {}
         },
         {
           "code": "realization",
@@ -5473,7 +6129,9 @@
             1.0
           ],
           "severity": "warning",
-          "source": "judge_realization"
+          "source": "judge_realization",
+          "subject_names": {},
+          "values": {}
         }
       ]
     },

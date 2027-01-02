@@ -7,9 +7,14 @@ real and the imaginary part of the sums; each is a complex number made of the su
 so an update that reads both needs no copy of them. The sums alone are short of the samples since the last full
 block; ``plane_sums`` adds them.
 
-Any other plane is carried as ``(sum, compensation)`` and updated at every step, also every plane on a
-GPU, where the product was measured to be slower than one uncorrected update per step. The two are
-told apart by the dtype of the second array, real or complex.
+Any other plane is carried as ``(sum, compensation)`` and updated at every step. The two are told apart by the
+dtype of the second array, real or complex.
+
+On a GPU the time loop adds the blocks itself (``rfx.stepping.plane_blocks``) where it is one compiled loop of a
+known length from step 0. The step then only keeps the samples, and the first entry of its pair is empty.
+
+The zeros that a plane starts from may be left unstored: ``unstored_zeros`` is a NumPy view of one number. The
+loop makes them when it starts; ``stored`` does so for a loop that takes them as arrays.
 
 In both forms a sum is off by rounding in proportion to the size of what was added, dt times the sum of
 |sample|, not to its own size: at a frequency the source does not excite the terms cancel, and the sum keeps
@@ -18,6 +23,7 @@ checkpoint; the other way round, the constant words of the phase would be stored
 """
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from rfx._internal._precision import HIGHEST
 from rfx.backend import backend_class
@@ -32,14 +38,42 @@ BLOCK_MIN_BINS = 32
 BLOCK_MIN_SUMS = 1024
 
 
+def unstored_zeros(shape, dtype):
+    return np.broadcast_to(np.zeros((), dtype), shape)
+
+
+def is_unstored(a):
+    return isinstance(a, np.ndarray) and a.size > 1 and not any(a.strides) and not a.flat[0]
+
+
+def stored(carry):
+    """The carry with the zeros that its planes start from as arrays."""
+    if not carry.get("dft_planes"):
+        return carry
+    return {**carry, "dft_planes": jax.tree_util.tree_map(
+        lambda a: jnp.zeros(a.shape, a.dtype) if is_unstored(a) else a, carry["dft_planes"])}
+
+
+def large_enough(shape, window):
+    return window == 'rect' and shape[0] >= BLOCK_MIN_BINS and np.prod(shape) >= BLOCK_MIN_SUMS
+
+
+def kept_samples(total):
+    return jnp.zeros((BLOCK, *total.shape[1:]), jnp.finfo(total.dtype).dtype)
+
+
 def plane_carry(probes, *, real_samples=False):
     """Carried arrays of each plane; ``real_samples`` says that the path samples real fields."""
     def pair(p):
-        compensation = jnp.zeros_like(p.accumulator) if p.compensation is None else p.compensation
-        if (real_samples and p.window == 'rect' and len(p.accumulator) >= BLOCK_MIN_BINS
-                and p.accumulator.size >= BLOCK_MIN_SUMS and backend_class().name == "cpu"):
-            paired = jnp.stack([jax.lax.complex(part(p.accumulator), part(compensation)) for part in (jnp.real, jnp.imag)])
-            return paired, jnp.zeros((BLOCK, *p.accumulator.shape[1:]), jnp.finfo(p.accumulator.dtype).dtype)
+        unstored = is_unstored(p.accumulator) and (p.compensation is None or is_unstored(p.compensation))
+        if unstored:
+            compensation = p.accumulator
+        else:
+            compensation = jnp.zeros_like(p.accumulator) if p.compensation is None else p.compensation
+        if real_samples and large_enough(p.accumulator.shape, p.window) and backend_class().name == "cpu":
+            paired = (unstored_zeros((2, *p.accumulator.shape), p.accumulator.dtype) if unstored else
+                      jnp.stack([jax.lax.complex(part(p.accumulator), part(compensation)) for part in (jnp.real, jnp.imag)]))
+            return paired, kept_samples(p.accumulator)
         return p.accumulator, compensation
     return tuple(pair(p) for p in probes)
 
@@ -48,18 +82,23 @@ def _in_blocks(acc):
     return not jnp.issubdtype(acc[1].dtype, jnp.complexfloating)
 
 
-def _add_kept(totals, kept, metadata, dt, first, count=BLOCK):
-    """Add rows ``0 .. count - 1`` of the kept samples, row r being that of step ``first + r``."""
+def block_weight(meta, dt, first, dtype, count=BLOCK):
+    """Weights of rows ``0 .. count - 1`` of the kept samples, row r being that of step ``first + r``; the others are zero."""
+    channel, freqs = meta[0], meta[3]
     rows = jnp.arange(BLOCK)
+    weight = jax.vmap(lambda n: dft_phase(n, freqs, dt, channel, dtype=dtype))(first + rows)
+    weight = jnp.where((rows < count)[:, None], weight, 0)
+    return jnp.concatenate((weight.real, weight.imag), axis=1)
 
-    def add(paired, samples, meta):
-        channel, freqs = meta[0], meta[3]
-        weight = jax.vmap(lambda n: dft_phase(n, freqs, dt, channel, dtype=paired.dtype))(first + rows)
-        weight = jnp.where((rows < count)[:, None], weight, 0)
-        weight = jnp.concatenate((weight.real, weight.imag), axis=1)
-        term = jnp.matmul(weight.T, samples.reshape(BLOCK, -1), precision=HIGHEST).reshape(paired.shape)
-        return jax.lax.complex(*compensated_add(paired.real, paired.imag, term))
-    return [add(*each) for each in zip(totals, kept, metadata)]
+
+def add_block(paired, samples, weight):
+    term = jnp.matmul(weight.T, samples.reshape(BLOCK, -1), precision=HIGHEST).reshape(paired.shape)
+    return jax.lax.complex(*compensated_add(paired.real, paired.imag, term))
+
+
+def _add_kept(totals, kept, metadata, dt, first, count=BLOCK):
+    return [add_block(paired, samples, block_weight(meta, dt, first, paired.dtype, count))
+            for paired, samples, meta in zip(totals, kept, metadata)]
 
 
 def plane_sums(accumulators, metadata, dt, step):
@@ -131,7 +170,7 @@ def planes(state, accumulators, metadata, dt, step):
         samples.append(sample)
         updated.append((acc[0], acc[1].at[step % BLOCK].set(sample.astype(acc[1].dtype))) if _in_blocks(acc)
                        else accumulate(acc, sample, step, freqs, dt, channel, total_steps=length, window=name, alpha=alpha))
-    blocks = [i for i, acc in enumerate(accumulators) if _in_blocks(acc)]
+    blocks = [i for i, acc in enumerate(accumulators) if _in_blocks(acc) and acc[0].size]
     if blocks:
         def add(totals, kept, step):
             return jax.lax.cond(
@@ -260,9 +299,9 @@ def plan_accumulator_meta(plan, dtype, *, grid, dft_planes, flux_monitors, allow
                       ((normal_h_neighbor(index, grid.shape[axis], periodic), weights[0]),
                        (index, weights[1])))
         expanded = _join_node_arrays([
-            replace(p, weight=np.full(len(p), weight), area=None)
+            replace(p, weight=np.full(len(p), weight))
             for plane, weight in planes
-            for p in (_plane_nodes(grid, axis, plane, channel.name, region),)])
+            for p in (_plane_nodes(grid, axis, plane, channel.name, region, with_area=False),)])
         actual = node_arrays(channel.nodes)
         weights = not (_traced(expanded.weight) or _traced(actual.weight))
         if (expanded.content_key() != actual.content_key()

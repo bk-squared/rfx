@@ -136,7 +136,7 @@ def material_to_dict(material: Any, *, preserve_relative=False) -> dict[str, Any
             f"interop layer does not infer fields of unknown material types"
         )
 
-    recorded = set(_SCALAR_FIELDS) | set(_POLE_FIELDS)
+    recorded = set(_SCALAR_FIELDS) | set(_POLE_FIELDS) | {"chi3_zero_given"}
     live = set(_material_spec_field_names())
     unrecorded = live - recorded
     if unrecorded:
@@ -152,6 +152,8 @@ def material_to_dict(material: Any, *, preserve_relative=False) -> dict[str, Any
     }
     for kind in _POLE_FIELDS:
         out[kind] = _dump_poles(kind, getattr(material, kind), preserve_relative=preserve_relative)
+    if material.chi3_zero_given:
+        out["chi3_zero_given"] = True
     return out
 
 
@@ -163,7 +165,7 @@ def material_from_dict(payload: dict[str, Any]) -> MaterialSpec:
         )
 
     expected = set(_SCALAR_FIELDS) | set(_POLE_FIELDS)
-    unknown = set(payload) - expected
+    unknown = set(payload) - expected - {"chi3_zero_given"}
     missing = expected - set(payload)
     if unknown or missing:
         raise UnsupportedDesignFeature(
@@ -176,7 +178,10 @@ def material_from_dict(payload: dict[str, Any]) -> MaterialSpec:
     }
     for kind in _POLE_FIELDS:
         kwargs[kind] = _load_poles(kind, payload[kind])
-    return MaterialSpec(**kwargs)
+    zero_given = payload.get("chi3_zero_given", False)
+    if not isinstance(zero_given, bool) or (zero_given and kwargs["chi3"] != 0):
+        raise UnsupportedDesignFeature(f"material.chi3_zero_given={zero_given!r} with chi3={kwargs['chi3']!r}")
+    return MaterialSpec(**kwargs, chi3_zero_given=zero_given)
 
 
 def materials_to_dict(materials: dict[str, Any]) -> dict[str, Any]:

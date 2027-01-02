@@ -49,6 +49,24 @@ def require_host_callbacks(feature, check_name):
         raise refusal
 
 
+def section_callback(callback, result_shape, *operands, vmap_method="sequential"):
+    """The MSL host section solve has explicit shapes and sequential batching."""
+    require_host_callbacks("MSL S extraction", "discrete section host solve")
+    dtype = np.dtype(result_shape.dtype)
+    if dtype not in (np.dtype('float64'), np.dtype('complex128')):
+        return jax.pure_callback(callback, result_shape, *operands, vmap_method=vmap_method)
+    receive, staged = _callback_transport(callback, operands)
+    words = (2, 2) if dtype.kind == 'c' else (2,)
+
+    def host(*values):
+        result = np.ascontiguousarray(np.asarray(receive(*values), dtype=dtype))
+        return result.reshape(-1).view(np.uint32).reshape(result_shape.shape + words)
+
+    result = jax.pure_callback(host, jax.ShapeDtypeStruct(result_shape.shape + words, np.uint32),
+                               *staged, vmap_method=vmap_method)
+    result = jax.lax.bitcast_convert_type(result, jnp.float64)
+    return jax.lax.complex(result[..., 0], result[..., 1]) if dtype.kind == 'c' else result
+
 
 def _callback_transport(check, operands):
     """Preserve traced bits and x64 scope on host callback worker threads.

@@ -1467,6 +1467,7 @@ def _warn_sheet_effective_size(_w, ctx, boxes, *, include_impedance_sheets=True)
     if legacy_table_ready(ctx):
         replay_legacy_findings(_w, ctx, "sheet_effective_size")
         replay_legacy_findings(_w, ctx, "sheet_size_unjudged")
+        replay_legacy_findings(_w, ctx, "sheet_outline_unjudged")
         replay_legacy_findings(_w, ctx, "volume_sheet_edge_mismatch")
         replay_legacy_findings(_w, ctx, "sheet_open_at_period")
         return

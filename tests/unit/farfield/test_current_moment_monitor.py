@@ -1219,8 +1219,8 @@ _ACC_UNI = ("        if ctx.use_current_moments:\n"
             "            frame.cm_new = ctx.accumulate_current_moments(\n"
             "                frame.carry[\"current_moments\"], st, frame.e_prev_slab,\n"
             "                ctx.current_moments, dt, frame.step_idx)\n")
-_LAW_UNI = ("        if not ctx.use_fast_he:\n"
-            "            if ctx.use_sheet_impedance:\n")
+_LAW_UNI = ("        if ctx.use_sheet_impedance:\n"
+            "            frame.st = apply_pec_faces(")
 
 _SNAP_NU = ("        if ctx.use_current_moments:\n"
             "            frame.e_prev_slab = ctx._slab_e_snapshot(frame.st, ctx.current_moments)\n")
@@ -1994,18 +1994,13 @@ def test_accepts_an_msl_port_whose_launch_is_inside_the_slab(excite):
 @pytest.mark.parametrize("slab_y", [(9e-3, 15e-3), (10e-3, 14e-3)],
                          ids=["fringe on the outermost layer",
                               "fringe outside"])
-def test_refuses_an_msl_port_whose_launch_leaves_the_slab_interior(slab_y):
-    """Trace and ground inside the slab's interior, the launch's fringe not.
+def test_accepts_an_msl_launch_when_only_the_laplace_fringe_leaves_the_slab(slab_y):
+    assert _guard_runs(_msl_guard_sim(slab_y)).current_moment_data is not None
 
-    The fringe carries the port's drive and part of its load current, so it
-    radiates; a check on the declared trace width alone would pass here.
-    The message names the port and where its first stray edge runs.
-    """
-    with pytest.raises(NotImplementedError,
-                       match=r"microstrip port 'msl_0' .*outside the slab's "
-                             r"interior") as exc:
-        _guard_runs(_msl_guard_sim(slab_y))
-    assert "from (8, 9, 6) mm to (8, 9, 7) mm" in str(exc.value)
+
+def test_refuses_an_msl_launch_when_the_strip_leaves_the_slab_interior():
+    with pytest.raises(NotImplementedError, match="outside the slab's interior"):
+        _guard_runs(_msl_guard_sim((11e-3, 15e-3)))
 
 
 @pytest.mark.parametrize("lane, entry, mode", [
@@ -2018,9 +2013,7 @@ def test_the_checked_msl_edges_hold_every_edge_the_lane_stamps(
     """What the running lane stamps, recorded, against what the check reads.
 
     The port's load conductivity and its drive are recorded as the runner
-    writes them. Every recorded edge must be in the checked set. On every
-    lane ``mode="uniform"`` drives the trace width only, a strict subset;
-    ``mode="laplace"`` stamps exactly the checked set.
+    writes them. Both launch shapes must stamp exactly the checked set.
     """
     import rfx.sources.msl_port as msl
     from rfx.current_moments import _msl_port_edges
@@ -2046,11 +2039,7 @@ def test_the_checked_msl_edges_hold_every_edge_the_lane_stamps(
     c, checked = _msl_port_edges(grid, sim._msl_ports[0], np.ones(grid.shape))
     checked = {("e" + "xyz"[c], e) for e in checked}
     assert stamped and driven == stamped
-    assert stamped <= checked
-    if mode == "uniform":
-        assert len(stamped) < len(checked)
-    else:
-        assert stamped == checked
+    assert stamped == checked
 
 
 MSL_PATCH_FREQS = np.array([8.5e9, 9.5e9, 10.5e9])
@@ -2143,14 +2132,11 @@ def test_msl_fed_patch_far_field_matches_the_ntff_box(lane):
 
 
 def test_refuses_an_eigenmode_msl_port():
-    """The eigenmode launch adds the M half of a J+M pair on the H edges of
-    its plane. ``run()`` stops earlier today, in the port's own setup (the
-    eigenmode solver is not wired in), so the monitor's refusal is asked
-    directly."""
+    """The monitor cannot observe the whole current sheet."""
     from rfx.current_moments import monitor_for_simulation
     sim = _msl_guard_sim(mode="eigenmode")
     with pytest.raises(NotImplementedError,
-                       match=r"mode='eigenmode'.*magnetic source"):
+                       match=r"mode='eigenmode'.*transverse current sheet"):
         monitor_for_simulation(sim, sim._build_grid())
 
 

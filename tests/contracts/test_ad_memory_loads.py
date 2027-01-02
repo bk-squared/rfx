@@ -1,6 +1,7 @@
 """Memory a gradient in lumped R, L and C keeps beyond the run's own record, against JAX's compiled programs."""
 import jax
 import jax.numpy as jnp
+import numpy as np
 import pytest
 
 from rfx import Box, DebyePole
@@ -13,8 +14,11 @@ LOADS = {"series R+L": ("series", dict(R=50.0, L=2e-9), False),
          "lone R": ("series", dict(R=50.0), True)}
 
 
-def _sim(topology="series", values=None):
-    sim = Simulation(freq_max=7.5e9, domain=(.024,) * 3, dx=.0015, boundary="cpml", cpml_layers=4)
+GRADED = .0015 * np.array([1.] * 7 + [1.1, .9] + [1.] * 7)
+
+
+def _sim(topology="series", values=None, **mesh):
+    sim = Simulation(freq_max=7.5e9, domain=(.024,) * 3, dx=.0015, boundary="cpml", cpml_layers=4, **mesh)
     sim.add_source((.006, .012, .012), "ez", amplitude_kind="current")
     sim.add_probe((.018, .012, .012), "ez")
     if values:
@@ -35,10 +39,11 @@ def _compiled_bytes(sim, values, n_steps, transform, loads=1, **knobs):
             + memory.temp_size_in_bytes - memory.alias_size_in_bytes)
 
 
+@pytest.mark.parametrize("mesh", ["uniform", "graded"])
 @pytest.mark.parametrize("load", LOADS)
-def test_tape_of_a_load_gradient(load):
+def test_tape_of_a_load_gradient(load, mesh):
     topology, values, whole_fields = LOADS[load]
-    sim = _sim(topology, values)
+    sim = _sim(topology, values, **(dict(dz_profile=GRADED) if mesh == "graded" else {}))
     estimate = sim.estimate_ad_memory(400, checkpoint=False, design="loads")
     gradient, run = [(_compiled_bytes(sim, values, 800, transform, checkpoint=False)
                       - _compiled_bytes(sim, values, 400, transform, checkpoint=False)) / 400
@@ -66,8 +71,9 @@ def test_tape_of_three_loads_beside_a_pole():
     assert estimate.tape_step_bytes == pytest.approx(compiled, rel=1e-3)
 
 
-def test_plan_for_loads_needs_no_checkpointing_where_the_material_plan_does():
-    sim = _sim(*LOADS["series R+L"][:2])
+@pytest.mark.parametrize("mesh", [{}, dict(dz_profile=GRADED)], ids=["uniform", "graded"])
+def test_plan_for_loads_needs_no_checkpointing_where_the_material_plan_does(mesh):
+    sim = _sim(*LOADS["series R+L"][:2], **mesh)
     budget = 4 * sim.estimate_ad_memory(4000, checkpoint=False, design="loads").ad_full_gb
     loads = sim.plan_ad_memory(4000, budget, design="loads")
     assert loads.full_ad_fits and loads.checkpoint is False
@@ -81,3 +87,5 @@ def test_loads_plan_refuses_what_it_cannot_count():
         _sim().estimate_ad_memory(4, design="loads")
     with pytest.raises(ValueError, match="takes no design_box"):
         _sim(*LOADS["lone L"][:2]).estimate_ad_memory(4, design="loads", design_box=((.009,) * 3, (.015,) * 3))
+    with pytest.raises(NotImplementedError, match="design='loads' requires one device"):
+        _sim(*LOADS["lone L"][:2], dz_profile=GRADED).estimate_ad_memory(4, design="loads", distributed=True)

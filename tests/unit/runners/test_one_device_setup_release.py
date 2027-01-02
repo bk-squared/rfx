@@ -182,6 +182,11 @@ def observe(path):
         return {(str(array.device), int(array.unsafe_buffer_pointer()) + i * stride)
                 for i in range(math.prod(array.shape[:-3]))}
 
+    def wrap_loop(original, label):
+        def loop(body, init, xs, *rest):
+            return wrap(lambda b, c, x, length=None: original(b, c, x, *rest), label)(body, init, xs)
+        return loop
+
     def wrap(original, label):
         def scan(body, init, xs=None, length=None, **kwargs):
             if not any(isinstance(a, jax.Array) for a in jax.tree.leaves(init)):
@@ -208,22 +213,20 @@ def observe(path):
     prepared.advance = advance
     products.realized_conductors = solve
     if path == 'decay':
-        original_scan = jax.lax.scan
+        original_scan = uniform.step_scan
+        watched = wrap(original_scan, 'uniform_loop.run_until_decay.run_chunk:step_scan')
         def scan(body, init, xs=None, length=None, **kwargs):
             import inspect
-            caller = inspect.currentframe().f_back
-            if caller.f_code.co_name == 'run_chunk' and caller.f_globals.get('__name__') == uniform.__name__:
-                jax.lax.scan = original_scan
-                try:
-                    return wrap(original_scan, 'uniform_loop.run_until_decay.run_chunk:jax.lax.scan')(
-                        body, init, xs, length=length, **kwargs)
-                finally:
-                    jax.lax.scan = scan
-            return original_scan(body, init, xs, length=length, **kwargs)
-        jax.lax.scan = scan
+            chunk = inspect.currentframe().f_back.f_code.co_name == 'run_chunk'
+            return (watched if chunk else original_scan)(body, init, xs, length=length, **kwargs)
+        uniform.step_scan = scan
     else:
-        module = graded if path.startswith('graded') else uniform
-        module.recorded_scan = wrap(module.recorded_scan, module.__name__ + '.recorded_scan')
+        import rfx.stepping.segments as segments
+        module = graded if path.startswith('graded') else segments
+        if path == 'graded_decay':
+            module.recorded_scan = wrap(module.recorded_scan, module.__name__ + '.recorded_scan')
+        else:
+            module.plane_scan = wrap_loop(module.plane_scan, module.__name__ + '.plane_scan')
     sim = build_scene(path)
     if path == 's':
         from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan

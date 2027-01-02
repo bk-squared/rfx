@@ -193,8 +193,9 @@ def _identification_plan(n_window, dt, freq_max, n_channels, *, thin=False):
 
 
 def _decimate(Y: np.ndarray, factors) -> np.ndarray:
-    """Keep the original patchable FIR entry point."""
-    return _core_decimate(Y, factors, decimate_fn=_harminv.scipy_decimate)
+    """The FIR stage of ``rfx.harminv``."""
+    from scipy.signal import decimate
+    return _core_decimate(Y, factors, decimate_fn=decimate)
 
 
 def _partial_fits(shape, b):

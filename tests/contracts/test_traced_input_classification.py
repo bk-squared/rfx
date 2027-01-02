@@ -116,7 +116,7 @@ def test_t1_every_parameter_and_value_field_has_exactly_one_state():
                 else:
                     assert not _admits_number(_annotation(fn, parameter)), key
             if owner in EXPORTED_FUNCTIONS:
-                assert state in {"traceable", "undecided", "no_number", "refused"}, key
+                assert state in {"traceable", "checked", "no_number", "refused"}, key
             try:
                 annotation = _annotation(fn, parameter)
             except NameError:
@@ -155,11 +155,12 @@ def test_t1_every_parameter_and_value_field_has_exactly_one_state():
         fn = getattr(Simulation, owner.split(".")[1])
         assert names == tuple(p.name for p in _parameters(fn, drop_first=True))
     counts = Counter(rows.get((o, p), rows.get((o, "*")))[0].split(":", 1)[0] for o, p in covered)
-    assert len(covered) == 665
+    assert len(covered) == 667
     assert counts["static"] == 217
-    assert counts["undecided"] == 206
+    assert counts["checked"] == 202
+    assert counts["undecided"] == 0
     assert state_counts() == {state: counts[state] for state in (
-        "traceable", "value_only", "static", "undecided", "no_number", "forwards", "refused")}
+        "traceable", "value_only", "static", "checked", "undecided", "no_number", "forwards", "refused")}
 
 
 def test_t1_forwarding_rows_match_real_delegates():
@@ -197,7 +198,7 @@ def test_t2_evidence_exists():
                     scope = matches[0]
         elif state == "undecided":
             assert evidence.startswith("step 2 decides") or evidence == "static in the follow-up PR (A3-7)", (owner, parameter)
-        elif state in {"traceable", "value_only", "refused"}:
+        elif state in {"traceable", "value_only", "checked", "refused"}:
             pins = re.findall(r"(tests/[\w/]+\.py)::(test_\w+)", evidence)
             assert pins, (owner, parameter)
             if state == "value_only":

@@ -9,14 +9,18 @@
           2.6
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "no_sources",
         "loc": null,
         "numbers": [],
         "severity": "warning",
-        "source": "_validate_cfg_no_sources"
+        "source": "_validate_cfg_no_sources",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "pec_box_one_cell",
@@ -36,7 +40,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_pec_realization"
+        "source": "_validate_cfg_pec_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "off_lattice_design_edges",
@@ -63,7 +69,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_cavity_electrical_thickness",
@@ -99,7 +107,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_sheet_cavity_thickness"
+        "source": "_validate_cfg_sheet_cavity_thickness",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_cavity_spacing",
@@ -118,7 +128,9 @@
           15.38
         ],
         "severity": "error",
-        "source": "_validate_cfg_sheet_cavity_thickness"
+        "source": "_validate_cfg_sheet_cavity_thickness",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 1,

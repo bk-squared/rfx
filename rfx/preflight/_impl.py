@@ -55,6 +55,7 @@ def _preflight_impl_body(
         share_wall_warning_history(self, run_copy)
         self = run_copy
         if subpixel_smoothing:
+            self._preflight_smoothing = subpixel_smoothing
             from rfx._declarations import release_inspection
             release_inspection(self)
         if _conformal_run is not None:
@@ -81,6 +82,7 @@ def _preflight_impl_body(
     from rfx.preflight._subjects import finding_record
     issues = PreflightReport()
     verdict_findings = []
+    cell_finding = None
     if _conductors is not None:
         ref = weakref.ref(self)
         self._finding_record_reader = lambda: _conductors._realization_record or finding_record(ref())
@@ -94,6 +96,19 @@ def _preflight_impl_body(
     from rfx.preflight.realization import assembly_warning_scope
     with warnings.catch_warnings(record=True) as caught, jax.ensure_compile_time_eval(), assembly_warning_scope():
         warnings.simplefilter("always")
+        if _conductors is None:
+            from rfx.api._cell_memory import judge_cells
+            grid = self._campaign_ctx().grid
+            cell_finding = None if grid is None else judge_cells(self, grid, subject="preflight")
+            if cell_finding is not None and cell_finding.severity == "error":
+                from rfx.preflight._subjects import resolve_findings
+                issues.append(cell_finding)
+                with reporting_to(issues):
+                    resolve_findings(issues)
+                if strict:
+                    raise issues.exception(f"preflight (strict) found 1 issue(s):\n  - {cell_finding}")
+                print(f"  [PREFLIGHT] {cell_finding}")
+                return issues
         from rfx.preflight._msl_probe_rules import admit_msl_auto_probes
         admit_msl_auto_probes(self)
         from rfx.measurement import admit_waveguide_entries
@@ -211,7 +226,7 @@ def _preflight_impl_body(
         )
 
     for finding in verdict_findings:
-        if finding.code in {"sheet_effective_size", "sheet_cavity_spacing", "port_aperture_snap"}:
+        if finding.code in {"sheet_effective_size", "sheet_outline_unjudged", "sheet_cavity_spacing", "port_aperture_snap"}:
             for index, issue in enumerate(issues):
                 if issue.code == finding.code and str(issue) == str(finding):
                     issues[index] = finding
@@ -235,6 +250,14 @@ def _preflight_impl_body(
                 issues.append(PreflightIssue(
                     est.warning, severity="warning", code="ad_memory"
                 ))
+
+    if _conductors is None:
+        from rfx.api._record_memory import preflight_record
+        if cell_finding is not None:
+            issues.append(cell_finding)
+        finding = preflight_record(self, n_steps_for_memory)
+        if finding is not None:
+            issues.append(finding)
 
     assembly_codes = {"assembly_refusal", "assembly_fault"}
     located_refusal_codes = {
@@ -415,6 +438,7 @@ def auto_preflight(sim, *, skip=False, context="forward", check_ntff=True,
     )
     issues = sim._preflight_impl(
         strict=False, check_ntff=check_ntff, _conductors=conductors,
+        subpixel_smoothing=smoothing,
         _tfsf_material_overrides=material_overrides, _conformal_run=conformal,
         _traced_entry=traced_entry, _conductor_operator=operator,
         pec_mask_override=pec_mask_override, pec_occupancy_override=pec_occupancy_override,

@@ -29,6 +29,7 @@ Three design improvements over the original rfx linear-SDF scheme:
 from __future__ import annotations
 from rfx._warning_origin import user_stacklevel
 
+from rfx.backend import backend_class
 from rfx.errors import AccuracyWarning, ConfigurationWarning, RfxRefusal, RfxUnsupported
 
 from functools import partial
@@ -45,10 +46,10 @@ from rfx.geometry.csg import Shape
 from rfx.geometry._smoothing_contact import ContactGrid
 from rfx.geometry._smoothing_pads import (
     _PAD_CONTINUE_CELLS, _PAD_REACH_TOL_CELLS, _axis_cells, _continue_on_traced_axes, _reaches_pad_face,
-    end_on_the_wall, pad_values)
-from rfx.geometry._smoothing_solid import capture_solid, join_groups, solver_media, solver_pairs
+    _drop_unseen, end_on_the_wall, pad_values)
+from rfx.geometry._smoothing_solid import join_groups, solver_media, solver_pairs
 from rfx.geometry._smoothing_stack import bound_rounding, keep_end_rounding
-from rfx.geometry._smoothing_support import Surface, edge_supports, entry_rounding, normal_support, omitted, wall_end
+from rfx.geometry._smoothing_support import _cell_width_pairs, edge_supports, omitted, root, wall_end
 
 
 def _exterior_norm(xp, *terms):
@@ -75,14 +76,13 @@ def _exterior_norm(xp, *terms):
     s = terms[0] ** 2
     for t in terms[1:]:
         s = s + t ** 2
-    positive = s > 0
-    return xp.where(positive, xp.sqrt(xp.where(positive, s, 1.0)), 0.0)
+    return root(xp, s)
 
 
 def _sdf_sphere(x, y, z, shape, xp=jnp):
     """Signed distance: negative inside, positive outside."""
     cx, cy, cz = shape.center
-    r = xp.sqrt((x - cx)**2 + (y - cy)**2 + (z - cz)**2)
+    r = _exterior_norm(xp, x - cx, y - cy, z - cz)
     return r - shape.radius
 
 
@@ -128,13 +128,13 @@ def _sdf_cylinder(x, y, z, shape, xp=jnp, *, contact=None):
         h = xp.abs(delta.pop(a)) - shape.height / 2.0
         r = _exterior_norm(xp, *delta) - shape.radius
     elif shape.axis == "z":
-        r = xp.sqrt((x - cx)**2 + (y - cy)**2) - shape.radius
+        r = _exterior_norm(xp, x - cx, y - cy) - shape.radius
         h = xp.abs(z - cz) - shape.height / 2.0
     elif shape.axis == "y":
-        r = xp.sqrt((x - cx)**2 + (z - cz)**2) - shape.radius
+        r = _exterior_norm(xp, x - cx, z - cz) - shape.radius
         h = xp.abs(y - cy) - shape.height / 2.0
     else:
-        r = xp.sqrt((y - cy)**2 + (z - cz)**2) - shape.radius
+        r = _exterior_norm(xp, y - cy, z - cz) - shape.radius
         h = xp.abs(x - cx) - shape.height / 2.0
 
     a = "xyz".index(shape.axis)
@@ -513,6 +513,7 @@ def extend_shapes_into_cpml_pad(
     occupied_faces=None,
     skip_faces=(),
     conductor=False,
+    continued_faces=None,
 ) -> tuple[list[tuple[Shape, float]], list["UnextendableShape"]]:
     """Continue boundary-touching shapes out through the absorber pads.
 
@@ -597,6 +598,8 @@ def extend_shapes_into_cpml_pad(
                         "keep the volume clear of the domain faces")
                 if isinstance(current, Box):
                     current = _continue_box(current, axis, side, target)
+                    if continued_faces is not None:
+                        continued_faces.add((axis, side))
                 elif isinstance(current, Cylinder):
                     grown = _continue_cylinder(current, axis, side, target)
                     if grown is None:
@@ -606,6 +609,8 @@ def extend_shapes_into_cpml_pad(
                             _concrete_eps(eps_r)))
                     else:
                         current = grown
+                        if continued_faces is not None:
+                            continued_faces.add((axis, side))
                 else:
                     unextendable.append(UnextendableShape(
                         current, axis, side,
@@ -651,7 +656,8 @@ def _declared_conductor_lattice(sim, grid, shape, coords):
         if cells is not None:
             return [(np.asarray(cells), (True, True, True))]
         if sheet is not None:
-            return [(sheet.footprint, (False, False, False))]
+            from rfx.boundaries.pec import sheet_members
+            return [(part.footprint, (False, False, False)) for part in sheet_members(sheet)]
         return [(np.asarray(mask), tuple(a == component for a in range(3)))
                 for component, mask in enumerate(wire.edges)]
 
@@ -941,7 +947,7 @@ def warn_curved_high_contrast(pairs, background_eps=1.0, *, contrast=10.0, sim=N
                 CurvedSmoothingWarning, stacklevel=user_stacklevel())
 
 
-def smoothed_shape_pairs(sim, grid):
+def smoothed_shape_pairs(sim, grid, *, continued_faces=None):
     """Build the (shape, eps_r) pairs the smoothed lane solves, pad included.
 
     ONE implementation for the three sites that rebuild the update
@@ -966,7 +972,9 @@ def smoothed_shape_pairs(sim, grid):
     zero, and the realized PEC edge masks / ``pec_shapes`` carry the metal.
 
     Returns ``(pairs, unextendable)``; ``unextendable`` is empty whenever
-    nothing reaches a padded face.
+    nothing reaches a padded face. When supplied, ``continued_faces`` collects
+    by geometry index the faces across which a dielectric is extended, without
+    those where metal and later bodies hide it on the last absorber plane.
     """
     from rfx.model.materials import assembled_as_pec
     from rfx.model.realization_integrals import quantities
@@ -995,6 +1003,7 @@ def smoothed_shape_pairs(sim, grid):
             (grid.pad_z_lo, grid.pad_z_hi))
     faces = volume_domain_faces(grid)
     out = []
+    painted: list = []
     unextendable: list[UnextendableShape] = []
     for idx, entry in enumerate(entries):
         shape = entry.shape
@@ -1011,9 +1020,11 @@ def smoothed_shape_pairs(sim, grid):
         eps_r = mat.eps_r
         one: list = [(end_on_the_wall(shape, node_coords, grid), eps_r)]
         one, unext = extend_shapes_into_cpml_pad(
-            one, node_coords, pads, declared_domain=drawn_high_faces(grid, sim._unresolved_domain))
+            one, node_coords, pads, declared_domain=drawn_high_faces(grid, sim._unresolved_domain),
+            continued_faces=None if continued_faces is None else continued_faces.setdefault(idx, set()))
         one = [(_continue_on_traced_axes(s, node_coords, pads, faces), e) for s, e in one]
         out.extend(one)
+        painted.extend((idx, s) for s, _ in one)
         quantities(grid, create=True).setdefault("owners", {}).update({id(s): idx for s, _ in one})
         unextendable.extend(
             u._replace(shape=shape, entry_index=idx, material_name=entry.material_name,
@@ -1025,6 +1036,8 @@ def smoothed_shape_pairs(sim, grid):
         unextendable.extend(u._replace(entry_index=idx,
                                       material_name=f"thin_conductor[{idx}]",
                                       collection="thin_conductor") for u in unext)
+    if continued_faces:
+        _drop_unseen(continued_faces, painted, grid, node_coords, pads)
     return out, unextendable
 
 
@@ -1111,18 +1124,6 @@ def _material_fallback_mask(shape, grid):
                                grid=grid, cell_sizes=sizes)
 
 
-def _cell_width_pairs(xp, sizes, periodic_axes):
-    """Broadcast preceding/current primal widths at each node."""
-    lengths = []
-    for axis, size in enumerate(sizes):
-        plus = xp.asarray(size)
-        minus = (xp.roll(plus, 1) if 'xyz'[axis] in periodic_axes else
-                 xp.concatenate((plus[:1], plus[:-1])))
-        shape = tuple(len(plus) if a == axis else 1 for a in range(3))
-        lengths.append((minus.reshape(shape), plus.reshape(shape)))
-    return tuple(lengths)
-
-
 def _bulk_outside(xp, groups, current, coords, distance, normal, outer,
                   background, masks, grid, *, normal_source=None, normal_image=None):
     """Sample bulk media at the outer end of the averaging cell beyond this SDF surface.
@@ -1176,7 +1177,7 @@ def _bulk_outside(xp, groups, current, coords, distance, normal, outer,
 
 from rfx.geometry.outside_content import (  # noqa: E402
     _LinePieces as _LinePieces, _SegmentContent as _SegmentContent, _line_interval as _line_interval,
-    _outside_pieces, _depth_cdf as _depth_cdf,
+    _depth_cdf as _depth_cdf, _outside_pieces as _outside_pieces,
     _segment_content as _segment_content, _support_content as _support_content,
 )
 
@@ -1249,19 +1250,29 @@ def _kottke_smooth(xp, shapes, sample_coords, cell_len, eps, masks, *, grid, con
     return result
 
 
+def _compiles_for_a_cpu():
+    """A GPU starts each block of the shared calculation separately: two boxes then take twice as long in every call."""
+    device = jax.config.jax_default_device
+    return backend_class(device if device is None or isinstance(device, str) else device.platform).name == "cpu"
+
+
 def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                    nominal_h_max, capture, contacts, region=None, *, lattice, media=None):
     """Smooth one region: the permittivities, or for each table of encoded media those and their derivatives.
 
     ``lattice`` is the region's :class:`ContactGrid`; ``contacts`` is it where a face touches a line.
     """
-    from rfx.geometry._smoothing_cells import box_fill, box_support, read_cells
-    from rfx.model.realization_integrals import recording
+    from rfx.geometry._smoothing_component import smooth_component
     from rfx.geometry._smoothing_media import MidpointEdges
     from rfx.geometry._smoothing_stack import Stacks
     if groups.stacks is None:
-        groups.stacks = Stacks(grid, groups, lattice)
+        groups.stacks = Stacks(grid, groups, lattice, nominal_h_max)
     stacks = groups.stacks.on(lattice)
+    if xp is jnp and media is None and region is None and _compiles_for_a_cpu():
+        from rfx.geometry._smoothing_fold import fold_edges
+        folded = fold_edges(groups, sample_coords, cell_len, eps, grid, lattice, contacts, stacks)
+        if folded is not None:
+            return folded
     eps = dict(zip(("ex", "ey", "ez"), eps))
     background = eps if media is None else dict.fromkeys(eps, 0)
     edges = [MidpointEdges(xp, table, eps) for table in ((None,) if media is None else media)]
@@ -1285,54 +1296,12 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
         positions = [i for i, owner_key in enumerate(groups.declaration_groups) if owner_key == key
                      and i not in groups.images and _has_sdf(groups.declared[i][0])]
 
-        for comp, (Xc, Yc, Zc) in sample_coords.items():
+        for comp, points in sample_coords.items():
             component = ("ex", "ey", "ez").index(comp)
-            contact_fn = None if contacts is None else partial(contacts.contact, component)
             cell = cell_len[comp] if isinstance(cell_len, dict) else cell_len
-            surface = Surface(xp, grid, (Xc, Yc, Zc), cell)
-            readers = {}
-            for shape_index, shape in enumerate(sdf_shapes):
-                from rfx._internal._periodic import periodic_sdf
-                normal_fn = _grid_normal_fn(grid, shape)
-                lookup, carried = stacks.reader(xp, component, positions[shape_index], (Xc, Yc, Zc), cell,
-                                                contact_fn, normal_fn)
-                s, n, image = periodic_sdf(
-                    grid, shape, (Xc, Yc, Zc), _get_sdf_fn(shape), xp=xp,
-                    normal_fn=normal_fn, return_image=True, contact_fn=lookup)
-                readers.update({(positions[shape_index], k): reader for k, reader in carried.items()})
-                surface.add(shape_index, shape, s, n, image, carried.values())
-
-            sdf_union, normal, owner = surface.distance, surface.normal, surface.owner
-            normal_source, normal_image = surface.source, surface.image
-            support = normal_support(xp, cell, normal)
-            f = support.fill(xp, sdf_union)
-            pieces = _outside_pieces(
-                xp, groups, key, (Xc, Yc, Zc), sdf_union,
-                normal, support, background[comp], masks, grid,
-                normal_source=normal_source, normal_image=normal_image,
-                nominal_h_max=nominal_h_max, own_fill=True,
-                contacts=contacts, component=component, readers=readers)
-            if pieces.own is not None:
-                f = xp.where(pieces.own.thin, pieces.own.fill, f)
-            f, corner, boxes = box_support(xp, lattice, component, pieces.bodies, positions, f)
-            touched, entered = None, f
-            if xp is not np and corner is None:
-                touched = f * support.length <= entry_rounding(surface, sdf_shapes, support.length)
-                entered = xp.where(touched, 0., f)
-            cells = None if corner is not None else read_cells(
-                xp, lattice, contacts, component, normal, support, entered, medium, background[comp], pieces,
-                (positions, normal_source, normal_image), readers, media=media, boxes=boxes)
-            drawn = f if cells is None or owner is None else cells.fill(f)
-            if corner is None and recording(grid):
-                drawn = box_fill(lattice, component, pieces.bodies, positions, boxes, drawn)
-            capture_solid(grid, lattice, capture, groups, key, sdf_shapes, drawn, owner, normal, component)
-
-            inside = f >= 1.0
-            bnd = (f > 0.0) & (f < 1.0)
-            for n, table in enumerate(edges):
-                table.cut(comp, medium, pieces, bnd, inside, (support, f, normal, corner),
-                          None if cells is None else cells._replace(table=n), touched)
-            del pieces
+            smooth_component(xp, groups, key, sdf_shapes, positions, medium, grid, points, cell, lattice,
+                             contacts, stacks, component, background[comp], edges, comp, masks, nominal_h_max,
+                             capture, media)
 
     results = [table.result() for table in edges]
     return results[0] if media is None else results

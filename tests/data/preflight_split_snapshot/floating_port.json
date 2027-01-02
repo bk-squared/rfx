@@ -11,7 +11,9 @@
           4.4
         ],
         "severity": "warning",
-        "source": "_validate_cfg_floating_single_cell_port"
+        "source": "_validate_cfg_floating_single_cell_port",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "lossless_q",
@@ -23,7 +25,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_lossless_resonator_in_absorber"
+        "source": "_validate_cfg_lossless_resonator_in_absorber",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "lumped.terminal_missing_contact",
@@ -38,7 +42,9 @@
           14.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_lumped_terminal_contact"
+        "source": "_validate_cfg_lumped_terminal_contact",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,
