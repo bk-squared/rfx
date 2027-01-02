@@ -360,15 +360,16 @@ def pinned_sheet_spec(grid, sheet: PinnedSheet):
     others = tuple(b for b in range(3) if b != a)
     plane = int(sheet.plane_index) + pads[a]
     if 'xyz'[a] in getattr(grid, 'periodic_axes', ''):
-        plane = grid.index_of(a, sheet.plane_index * float(grid.cells(a)[0]))
+        from rfx.model.graded_grid import unwrapped_node
+        plane = grid.index_of(a, unwrapped_node(grid, a, sheet.plane_index))
     ranges = []
     shape = list(grid.shape)
     for t, rng in zip(others, (sheet.i_range, sheet.j_range)):
         lo, hi = int(rng[0]) + pads[t], int(rng[1]) + pads[t]
         if 'xyz'[t] in getattr(grid, 'periodic_axes', ''):
             from rfx._internal._periodic import interval_coordinates
-            width = float(grid.cells(t)[0])
-            interval_coordinates(grid, t, rng[0] * width, rng[1] * width)
+            from rfx.model.graded_grid import unwrapped_node
+            interval_coordinates(grid, t, *(unwrapped_node(grid, t, i) for i in rng))
             shape[t] += 1
         ranges.append((lo, hi))
     spec = SheetSpec.from_node_ranges(

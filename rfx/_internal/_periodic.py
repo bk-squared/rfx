@@ -1,8 +1,9 @@
-"""Host coordinate rules for an explicitly declared uniform periodic axis."""
+"""Host coordinate rules for a declared periodic axis, of equal or unequal cells."""
 from __future__ import annotations
 
 import math
 
+from rfx._internal._grid_metric import node_tie_tol
 from rfx._traced_check import traced_check
 
 
@@ -39,8 +40,9 @@ def plane_coordinate(grid, axis, coordinate):
     if "xyz"[axis] not in getattr(grid, "periodic_axes", ""):
         return coordinate
     grid.index_of(axis, coordinate)
-    length = float(grid.domain[axis])
-    return coordinate - length if coordinate > length - float(grid.cells(axis)[-1]) / 2 else coordinate
+    length, last = float(grid.domain[axis]), float(grid.cells(axis)[-1])
+    tie = 0. if grid.is_constant(axis) else node_tie_tol(coordinate, last)
+    return coordinate - length if coordinate > length - last / 2 + tie else coordinate
 
 
 def interval_indices(grid, start, end):
@@ -50,14 +52,14 @@ def interval_indices(grid, start, end):
     from rfx.nonuniform import position_to_index
     if not getattr(grid, "periodic_axes", ""):
         return position_to_index(grid, start), position_to_index(grid, end)
-    from rfx._internal._grid_metric import nearest_uniform_index
+    from rfx.model.graded_grid import unwrapped_index
     corners = [list(start), list(end)]
     spans = {a: interval_coordinates(grid, a, start[a], end[a])
              for a in range(3) if "xyz"[a] in grid.periodic_axes and start[a] != end[a]}
     indices = [list(position_to_index(grid, point)) for point in corners]
     for axis, span in spans.items():
         for result, value in zip(indices, span):
-            result[axis] = nearest_uniform_index(value / float(grid.cells(axis)[0]))
+            result[axis] = unwrapped_index(grid, axis, value)
     return tuple(tuple(result) for result in indices)
 
 
@@ -75,7 +77,7 @@ def periodic_shape(grid, shape):
                 lo[a] = hi[a] = plane_coordinate(grid, a, lo[a])
         return replace(shape, corner_lo=tuple(lo), corner_hi=tuple(hi))
     points = getattr(shape, "points", None)
-    if points is not None and float(shape.radius) < min(float(grid.cells(a)[0]) for a in range(3)) / 2:
+    if points is not None and float(shape.radius) < min(first_cell(grid, a) for a in range(3)) / 2:
         for p, q in zip(points, points[1:]):
             for a in range(3):
                 if p[a] == q[a]:
@@ -84,6 +86,12 @@ def periodic_shape(grid, shape):
                     interval_coordinates(grid, a, p[a], q[a])
         return shape
     return shape
+
+
+def first_cell(grid, axis):
+    """The first cell of an axis; of an unequal period the smallest, which does not depend on where the period starts."""
+    cells = grid.cells(axis)
+    return float(min(cells) if "xyz"[axis] in getattr(grid, "periodic_axes", "") else cells[0])
 
 
 def host_cells(grid, axis):
@@ -335,6 +343,8 @@ def periodic_mask(grid, shape, coords, *, sample=None, axes=None,
 
     Separable axis masks are folded before their Cartesian product is built,
     retaining a thin Box's nearest sample on the complete image lattice.
+    On unequal cells the lattice reaches one image further on both sides, so
+    that the cells beside the seam are known to the thin rule.
     Composites retain that convention for each child. Other containment
     samplers stream and fold one image axis at a time.
     No array has the product of two image counts. Non-periodic calls retain
@@ -365,7 +375,7 @@ def periodic_mask(grid, shape, coords, *, sample=None, axes=None,
         return sample(*coords)
     if components is not None:
         result = jnp.zeros(tuple(len(c) for c in coords), dtype=bool)
-        for part in components(grid.cells(0)[0]):
+        for part in components(first_cell(grid, 0)):
             result = result | periodic_mask(
                 grid, periodic_shape(grid, part), coords, axes=axes,
                 closed_footprint=closed_footprint)
@@ -392,6 +402,8 @@ def periodic_mask(grid, shape, coords, *, sample=None, axes=None,
         expanded = []
         for a, (line, ks) in enumerate(zip(coords, images)):
             xp = jnp if is_tracer(line) else np
+            if 'xyz'[a] in periodic and len(line) == grid.shape[a] and not grid.is_constant(a):
+                images[a] = ks = range(min(ks) - 1, max(ks) + 2)
             expanded.append(xp.concatenate([line if k == 0 else line + k * float(grid.domain[a])
                                             for k in ks]))
         masks = [m.reshape(len(ks), len(line)).any(axis=0)

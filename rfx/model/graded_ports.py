@@ -99,6 +99,7 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
     from rfx.sources.port_drive import DriveRecipe
     drive_dt = field_time_step(grid.dt, resolve_field_dtype(sim._precision))
     reads_terminals = getattr(sim, "_terminal_preparation", None) is not None
+    closed = tuple(map(grid.closes_seam, range(3)))
 
     def port_source(pe):
         return (DriveRecipe(pe.waveform, drive_dt, sizing_n, resolve_coefficient_dtype(sim._precision),
@@ -182,11 +183,11 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
                 dxi = port_metric(_dx_np[ci], _x_host)
                 dyj = port_metric(_dy_np[cj], _y_host)
                 dual_xi = port_metric(
-                    e_node_dual_spacing_at(_dx_np, ci), _x_host)
+                    e_node_dual_spacing_at(_dx_np, ci, closed[0]), _x_host)
                 dual_yj = port_metric(
-                    e_node_dual_spacing_at(_dy_np, cj), _y_host)
+                    e_node_dual_spacing_at(_dy_np, cj, closed[1]), _y_host)
                 dual_zk = port_metric(
-                    e_node_dual_spacing_at(_dz_m, ck), _z_host)
+                    e_node_dual_spacing_at(_dz_m, ck, closed[2]), _z_host)
                 if live:
                     if axis == 2:
                         d_cell = port_metric(_dz_m[ck], _z_host)
@@ -253,9 +254,9 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
                 port_metric_axes(grid)
             dxi = port_metric(_dx_np[i], _x_host)
             dyj = port_metric(_dy_np[j], _y_host)
-            dual_xi = port_metric(e_node_dual_spacing_at(_dx_np, i), _x_host)
-            dual_yj = port_metric(e_node_dual_spacing_at(_dy_np, j), _y_host)
-            dual_zk = port_metric(e_node_dual_spacing_at(_dz_m, k), _z_host)
+            dual_xi = port_metric(e_node_dual_spacing_at(_dx_np, i, closed[0]), _x_host)
+            dual_yj = port_metric(e_node_dual_spacing_at(_dy_np, j, closed[1]), _y_host)
+            dual_zk = port_metric(e_node_dual_spacing_at(_dz_m, k, closed[2]), _z_host)
             axis_map = {"ex": 0, "ey": 1, "ez": 2}
             port_axis = axis_map[pe.component]
             if port_axis == 2:

@@ -426,6 +426,10 @@ class Grid:
         """
         return _dual_spacings_from_cells(self.cells(axis))
 
+    def closes_seam(self, axis: str | int | np.integer) -> bool:
+        """``NonUniformGrid.closes_seam``: with equal cells the open rule already gives the width at the seam."""
+        return False
+
     def index_of(self, axis: str | int | np.integer, x: float) -> int:
         """Padded index of the node nearest physical coordinate ``x``.
 

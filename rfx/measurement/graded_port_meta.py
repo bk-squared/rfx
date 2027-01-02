@@ -45,6 +45,7 @@ def _build_wp_meta(wire_ports, grid):
     """
     (_dx_arr_np, _x_host), (_dy_arr_np, _y_host), (_dz_m, _z_host) = \
         port_metric_axes(grid)
+    closed = tuple(map(grid.closes_seam, range(3)))
 
     def _d_par(cell, comp):
         ci, cj, ck = cell
@@ -69,12 +70,12 @@ def _build_wp_meta(wire_ports, grid):
             port_metric(_dy_arr_np[wp['mid_j']], _y_host),
             bool(wp.get('excite', True)),
             str(wp.get('direction', '-x')),
-            port_metric(e_node_dual_spacing_at(_dx_arr_np, wp['mid_i']),
+            port_metric(e_node_dual_spacing_at(_dx_arr_np, wp['mid_i'], closed[0]),
                         _x_host),
-            port_metric(e_node_dual_spacing_at(_dy_arr_np, wp['mid_j']),
+            port_metric(e_node_dual_spacing_at(_dy_arr_np, wp['mid_j'], closed[1]),
                         _y_host),
             _dz_m[wp['mid_k']],
-            e_node_dual_spacing_at(_dz_m, wp['mid_k']),
+            e_node_dual_spacing_at(_dz_m, wp['mid_k'], closed[2]),
             live_cells,
             tuple(_d_par(c, comp) for c in live_cells),
             wp['source'].samples() if wp.get('source') is not None else None,

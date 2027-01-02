@@ -102,7 +102,8 @@ class CurvedPatch:
     def mask(self, grid: Grid | NonUniformGrid) -> jnp.ndarray:
         if getattr(grid, 'periodic_axes', ''):
             result = jnp.zeros(grid.shape, dtype=jnp.bool_)
-            for box in self.to_staircase(grid.cells(0)[0]):
+            from rfx._internal._periodic import first_cell
+            for box in self.to_staircase(first_cell(grid, 0)):
                 result = result | box.mask(grid)
             return result
         from rfx.geometry.csg import _grid_coords

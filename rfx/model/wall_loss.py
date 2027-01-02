@@ -271,7 +271,7 @@ def build_wall_operator(sim, root, film, *, lane):
     body = root.edges
     sigma = [jnp.zeros(shape) for _ in range(3)]
     masks = list(_empty(shape))
-    widths = [e_node_dual_spacings(grid.cells(axis)) for axis in "xyz"]
+    widths = [e_node_dual_spacings(grid.cells(axis), grid.closes_seam(axis)) for axis in "xyz"]
     lossy = [{id(e) for e in sim._geometry if drawn_entry(e).shape is entry.shape} if entry.shape is not None else set()
              for entry in entries]
     if any(not entry.faces for entry in entries):

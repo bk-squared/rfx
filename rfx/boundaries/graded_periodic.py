@@ -1,8 +1,16 @@
 """Specific periodic refusals of the single-device graded runner."""
-import numpy as np
-
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxRefusal, RfxUnsupported
+
+
+def refuse_traced_period(sim):
+    """Name a traced profile along a periodic axis before the mesh is built from it."""
+    for axis in sim._periodic_axes or "":
+        if is_tracer(getattr(sim, f"_d{axis}_profile")):
+            raise RfxUnsupported(
+                f"A traced d{axis}_profile along the periodic axis {axis!r} is not implemented. "
+                f"Give d{axis}_profile as plain numbers, which may differ along the axis, and trace the "
+                "cells of another axis or a value of the model")
 
 
 def admit_graded_periodic(sim):
@@ -25,13 +33,7 @@ def admit_graded_periodic(sim):
             raise RfxRefusal(
                 f"A plane wave with x faces {ends.lo!r} and {ends.hi!r} needs CPML on the source side "
                 "and CPML, PEC or PMC at the far end.")
-    for axis in axes:
-        profile = getattr(sim, f"_d{axis}_profile")
-        if profile is not None and (is_tracer(profile) or not np.all(
-                np.asarray(profile) == np.asarray(profile)[0])):
-            raise RfxUnsupported(
-                f"Graded periodic axis {axis!r} requires a constant profile; "
-                "use a constant spacing along a periodic axis")
+    refuse_traced_period(sim)
 
 
 def admit_periodic_s_lane(sim):

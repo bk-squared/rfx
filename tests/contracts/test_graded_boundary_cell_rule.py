@@ -139,12 +139,16 @@ def test_t8_cell_at_a_wall_takes_any_width(axis, wall):
 
 
 @pytest.mark.parametrize("axis", ["x", "y"])
-def test_t9_absorbing_or_periodic_end_still_matches(axis):
+def test_t9_an_absorbing_end_matches_and_a_periodic_one_need_not(axis):
     from rfx.boundaries.spec import BoundarySpec
 
     uneven = np.r_[np.full(10, 1e-3), np.full(10, 2e-3)]
-    for faces in ("cpml", "periodic"):
-        with pytest.raises(ValueError, match="must equal boundary dx|must match each other"):
-            Simulation(freq_max=20e9, domain=(30e-3,)*3, dx=1e-3, cpml_layers=4,
-                       boundary=BoundarySpec(**{**dict.fromkeys("xyz", "cpml"), axis: faces}),
-                       **{f"d{axis}_profile": uneven})._build_nonuniform_grid()
+
+    def built(faces):
+        return Simulation(freq_max=20e9, domain=(30e-3,)*3, dx=1e-3, cpml_layers=4,
+                          boundary=BoundarySpec(**{**dict.fromkeys("xyz", "cpml"), axis: faces}),
+                          **{f"d{axis}_profile": uneven})._build_nonuniform_grid()
+
+    with pytest.raises(ValueError, match="must equal boundary dx|must match each other"):
+        built("cpml")
+    np.testing.assert_allclose(built("periodic").cells(axis), uneven, rtol=1e-7)

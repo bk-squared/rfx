@@ -22,14 +22,59 @@ def test_dual_average_periodic_graded_mesh_refuses(entry):
 @pytest.mark.parametrize("entry", ["run", "forward"])
 @pytest.mark.parametrize("skip_preflight", [False, True])
 @pytest.mark.parametrize("axis", list("xyz"))
-def test_nonconstant_periodic_profile_refuses(entry, skip_preflight, axis):
+def test_traced_periodic_profile_refuses(entry, skip_preflight, axis):
     cells = np.full(12, .001)
-    cells[3:5] = (.0009, .0011)
-    sim = Simulation(20e9, (.012, .012, .012), dx=.001, cpml_layers=0,
+    cells[[0, -1]] = (.0008, .0012)
+
+    def energy(profile):
+        sim = Simulation(20e9, (.012, .012, .012), dx=.001, cpml_layers=0,
+                         boundary=BoundarySpec(**{a: "periodic" if a == axis else "pec" for a in "xyz"}),
+                         **{f"d{axis}_profile": profile})
+        sim.add_probe((.004, .004, .004), "ez")
+        return getattr(sim, entry)(n_steps=1, skip_preflight=skip_preflight).time_series.sum()
+
+    with pytest.raises(NotImplementedError, match=(
+            f"A traced d{axis}_profile along the periodic axis '{axis}'.*as plain numbers, which may differ")):
+        jax.grad(energy)(cells)
+
+
+@pytest.mark.parametrize("axis", list("xyz"))
+def test_unequal_cells_beside_the_seam_need_not_match(axis):
+    """Neither end cell of the period has to be ``dx``, nor the two ends equal; the scalar ``dx`` belongs to absorbers."""
+    cells = np.array([.0012, .001, .0008, .0008, .001, .0012, .0014])
+    sim = Simulation(20e9, tuple(float(cells.sum()) if a == axis else .008 for a in "xyz"), dx=.001, cpml_layers=0,
                      boundary=BoundarySpec(**{a: "periodic" if a == axis else "pec" for a in "xyz"}),
                      **{f"d{axis}_profile": cells})
-    with pytest.raises(NotImplementedError, match=f"axis '{axis}'.*use a constant spacing along a periodic axis"):
-        getattr(sim, entry)(n_steps=1, skip_preflight=skip_preflight)
+    grid = sim._build_nonuniform_grid()
+    assert grid.periodic_axes == axis
+    length = cells.sum()
+    np.testing.assert_allclose(np.asarray(getattr(grid, f"inv_d{axis}"), dtype=float),
+                               2 / (cells + np.roll(cells, 1)), rtol=2e-7)
+    np.testing.assert_allclose(np.asarray(getattr(grid, f"inv_d{axis}_h"), dtype=float), 1 / cells, rtol=2e-7)
+    np.testing.assert_array_equal(grid.duals(axis), (cells + np.roll(cells, 1)) / 2)
+    nodes = np.r_[0., np.cumsum(cells)]
+    places = {-.00069: 0, 0.: 0, .00059: 0, .00061: 1, length - .00069: 0, length - .00071: 6, length: 0,
+              length + .00059: 0, nodes[3] + .0004: 3}
+    assert {x: grid.index_of(axis, x) for x in places} == places
+    for outside in (-.00071, length + .00061):
+        with pytest.raises(ValueError, match="outside"):
+            grid.index_of(axis, outside)
+
+
+@pytest.mark.parametrize("axis", ["x", "y", "z"])
+def test_a_single_precision_profile_spans_its_period_within_its_rounding(axis):
+    """The period the grid keeps is the sum of the cells; a profile that misses the declared length by more is refused."""
+    cells = (np.array([1., .7, .6, .45, .6, .75, .9]) * 1e-3).astype(np.float32)
+
+    def grid(length):
+        return Simulation(20e9, tuple(length if a == axis else .008 for a in "xyz"), dx=.001, cpml_layers=0,
+                          boundary=BoundarySpec(**{a: "periodic" if a == axis else "pec" for a in "xyz"}),
+                          snap="declared", **{f"d{axis}_profile": cells})._build_nonuniform_grid()
+
+    assert grid(.005).domain["xyz".index(axis)] == cells.astype(float).sum()
+    if axis == "z":
+        with pytest.raises(ValueError, match="differs from realized period"):
+            grid(.00501)
 
 
 @pytest.mark.parametrize("entry", ["run", "forward"])

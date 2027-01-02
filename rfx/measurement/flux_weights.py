@@ -139,8 +139,9 @@ def grid_flux_monitor(grid, *, axis, index, freqs, pmc_faces=(), periodic=None, 
         nodes.append(x)
     normal = np.asarray(getattr(coords, 'xyz'[axis]), dtype=float)
     normal_cells = np.asarray(host_cells(grid, axis))
-    normal = np.r_[normal, normal[-1] + normal_cells[-1]]
-    h_weights = normal_weights(normal, index, uniform=np.all(normal_cells == normal_cells[0]))
+    seam = int(grid.closes_seam(axis))
+    normal = np.r_[(normal[0] - normal_cells[-1],) * seam, normal, normal[-1] + normal_cells[-1]]
+    h_weights = normal_weights(normal, index + seam, uniform=np.all(normal_cells == normal_cells[0]))
     return commit_to_device(init_flux_monitor(axis, index, freqs, grid.shape,
                              np.asarray(host_cells(grid, tangential[0])),
                              np.asarray(host_cells(grid, tangential[1])),

@@ -20,7 +20,7 @@ def grid_case(mesh, shape=(7, 6, 5)):
     if mesh != 'uniform':
         axis = {'dz': 2, 'dx': 0}[mesh]
         widths[axis] = np.linspace(.00037, .00173, shape[axis])
-    return SimpleNamespace(shape=shape, cells=lambda a: widths[a],
+    return SimpleNamespace(shape=shape, cells=lambda a: widths[a], closes_seam=lambda a: False,
                            dx_arr=jnp.asarray(widths[0]), dy_arr=jnp.asarray(widths[1]),
                            dz=jnp.asarray(widths[2]))
 

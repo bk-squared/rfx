@@ -878,6 +878,11 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/model/graded_admission.py",
+      "function": "adjacent_ratios",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/model/graded_grid.py",
       "function": "_warn_float32_width_resolution",
       "kind": "difference"

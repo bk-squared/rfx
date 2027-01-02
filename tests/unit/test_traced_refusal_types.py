@@ -439,13 +439,16 @@ def test_adjoint_forward_refuses_a_call_without_a_design_box():
                  "design_eps_override")
 
 
-def test_graded_periodic_axis_refuses_a_varying_profile():
-    sim = Simulation(10e9, (12 * D,) * 3, dx=D, cpml_layers=0,
-                     boundary=BoundarySpec(x='periodic', y='pec', z='pec'),
-                     dx_profile=PERIODIC_FACTORS * D)
-    assert_moved(raised(admit_graded_periodic, sim), RfxUnsupported, NotImplementedError,
-                 "Graded periodic axis 'x' requires a constant profile; use a constant spacing "
-                 "along a periodic axis")
+def test_graded_periodic_axis_refuses_a_traced_profile():
+    def admit(profile):
+        admit_graded_periodic(Simulation(
+            10e9, (12 * D,) * 3, dx=D, cpml_layers=0, dx_profile=profile,
+            boundary=BoundarySpec(x='periodic', y='pec', z='pec')))
+
+    assert_moved(raised(jax.eval_shape, admit, np.asarray(PERIODIC_FACTORS * D)), RfxUnsupported, NotImplementedError,
+                 "A traced dx_profile along the periodic axis 'x' is not implemented. Give dx_profile as plain "
+                 "numbers, which may differ along the axis, and trace the cells of another axis or a value of the "
+                 "model")
 
 
 @pytest.mark.parametrize("kind", ["closed_box", "custom"])

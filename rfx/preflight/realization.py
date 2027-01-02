@@ -603,7 +603,8 @@ class _CampaignStaticsContext:
             from rfx._internal._periodic import plane_coordinate
             mid = plane_coordinate(self.grid, a, mid)
             nodes = cast(list[np.ndarray], self.nodes)[a]
-            d_local = _rasterize_local_cell(nodes, cast(tuple[np.ndarray, ...], self.cell_sizes)[a], mid)
+            d_local = _rasterize_local_cell(
+                nodes, cast(tuple[np.ndarray, ...], self.cell_sizes)[a], mid, grid=self.grid, axis=a)
             k = int(sheet.plane)
             if k + 1 < len(nodes):
                 d_lo = abs(mid - float(nodes[k]))

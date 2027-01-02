@@ -489,8 +489,10 @@ class _CompileMixin:
         """
         from rfx.runners.nonuniform import build_nonuniform_grid
         from rfx._internal._precision import resolve_field_dtype
+        from rfx.boundaries.graded_periodic import refuse_traced_period
         from rfx.boundaries.depths import resolve_face_depths
         from rfx.boundaries.tfsf import graded_wrapped_axes
+        refuse_traced_period(self)
         periodic = self._periodic_axes or ""
         if cpml_axes is None:
             cpml_axes = "".join(a for a in "xyz" if a not in periodic)

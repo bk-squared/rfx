@@ -34,6 +34,7 @@ from rfx._internal._grid_metric import (
     dual_spacings_from_cells as _dual_spacings_from_cells,
     nearest_node_index,
     normalize_axis as _normalize_axis,
+    seam_dual,
 )
 
 C0 = 1.0 / np.sqrt(float(EPS_0) * float(MU_0))
@@ -201,12 +202,12 @@ class NonUniformGrid(NamedTuple):
 
         ``dual[0] = d[0]``, ``dual[k] = (d[k-1]+d[k])/2`` -- the control
         volume an E node's material acts over, and the metric the NU E update
-        divides its curl by. A wrapped axis closes its last cell onto its first:
-        ``dual[0] = (d[-1]+d[0])/2``. float64 for a concrete axis; a traced axis goes
+        divides its curl by. A periodic or wrapped axis closes its last cell onto its
+        first: ``dual[0] = (d[-1]+d[0])/2``. float64 for a concrete axis; a traced axis goes
         through ``e_node_dual_spacings`` so the gradient survives.
 
-        Reproduces ``e_node_dual_spacing_at(grid.cells(axis), k)`` for every
-        ``k`` bit for bit. Against the float32 solver store the two spellings
+        Reproduces ``e_node_dual_spacing_at(grid.cells(axis), k, closed=grid.closes_seam(axis))``
+        for every ``k`` bit for bit. Against the float32 solver store the two spellings
         agree only to float32 roundoff -- that gap is the store's, not the
         rule's, and it is why the accessor reads the spine.
         """
@@ -214,13 +215,28 @@ class NonUniformGrid(NamedTuple):
         duals = e_node_dual_spacings(d) if is_tracer(d) else _dual_spacings_from_cells(d)
         return self.close_seam(axis, d, duals)
 
+    def closes_seam(self, axis: str | int | np.integer) -> bool:
+        """Whether a reader of dual widths along ``axis`` takes the last cell as the one behind node 0.
+
+        True on a wrapped axis and on a periodic axis whose two end cells differ. With equal end cells
+        the mean of the two is that cell, so the open rule gives the same number and nothing is closed.
+        """
+        ax = _normalize_axis(axis)
+        if "xyz"[ax] in self.wrapped_axes:
+            return True
+        if "xyz"[ax] not in self.periodic_axes:
+            return False
+        exact = self._axis_exact(ax)
+        cells = self._axis_store(ax) if exact is None else exact
+        return bool(is_tracer(cells) or cells[0] != cells[-1])
+
     def close_seam(self, axis: str | int | np.integer, cells: np.ndarray | jax.Array,
                    duals: np.ndarray | jax.Array) -> np.ndarray | jax.Array:
-        """``duals`` with the seam of a wrapped axis as the time step has it; other axes unchanged."""
-        if "xyz"[_normalize_axis(axis)] not in self.wrapped_axes:
+        """``duals`` with the seam of a periodic or wrapped axis as the time step has it; other axes unchanged."""
+        if not self.closes_seam(axis):
             return duals
         xp = jnp if is_tracer(cells) or is_tracer(duals) else np
-        return xp.concatenate([0.5 * (cells[-1:] + cells[:1]), duals[1:]])
+        return xp.concatenate([seam_dual(cells), duals[1:]])
 
     def index_of(self, axis: str | int | np.integer, x: float) -> int:
         """Padded index of the node nearest physical coordinate ``x``.
@@ -562,17 +578,20 @@ def _profile_to_inv_arrays(profile_full: np.ndarray, *, dtype, periodic=False, w
     curl by ``2 d[k]/(d[k]+d[k±1])`` on every graded cell. The boundary
     entries (``inv_d_h[N-1]=0``, ``inv_d_e[0]=1/d[0]``) reproduce the
     prior boundary behaviour exactly, so PEC/CPML faces are untouched.
-    On a constant-spacing periodic axis both metrics are 1/d everywhere. A
-    ``wrapped`` axis closes its last cell onto its first one, whatever the
-    spacing.
+    A ``periodic`` axis has a cell on both sides of every node: H divides by
+    the cell and E by the dual width, at node 0 from the last and the first
+    cell. On equal cells both are 1/d. A ``wrapped`` axis closes its last cell
+    onto its first one too, with its pads in between.
 
     The return order ``(inv_d_e, inv_d_h)`` matches the caller's
     ``inv_dx, inv_dx_h = _profile_to_inv_arrays(...)`` unpacking: the
     first slot feeds the E update, the second feeds ``update_h_nu``.
     """
     if periodic:
-        inv_periodic = jnp.asarray(1.0 / np.asarray(profile_full, dtype=np.float64), dtype=dtype)
-        return inv_periodic, inv_periodic
+        cells = np.asarray(profile_full, dtype=np.float64)
+        duals = np.concatenate([seam_dual(cells), _dual_spacings_from_cells(cells)[1:]])
+        inv_d_h = jnp.asarray(1.0 / cells, dtype=dtype)
+        return inv_d_h if np.array_equal(duals, cells) else jnp.asarray(1.0 / duals, dtype=dtype), inv_d_h
 
     def inverses(xp, arr):
         inv_local = 1.0 / arr
@@ -585,7 +604,7 @@ def _profile_to_inv_arrays(profile_full: np.ndarray, *, dtype, periodic=False, w
     return eager_setup(inverses, jnp.asarray(profile_full, dtype=dtype))
 
 
-def e_node_dual_spacings(profile_full):
+def e_node_dual_spacings(profile_full, closed=False):
     """Per-node DUAL spacing — the length an E node's material acts over.
 
     ``inv_d_e[k] = 2/(d[k-1]+d[k])`` (``inv_d_e[0] = 1/d[0]``) is the metric
@@ -604,11 +623,14 @@ def e_node_dual_spacings(profile_full):
     profile returns the cell size bit-exactly (``0.5*(d+d) == d`` in
     floating point, while ``1/(2/(d+d))`` need not be). ``jnp`` throughout so
     a traced ``dz_profile`` (mesh-as-design-variable) stays differentiable.
+
+    ``closed`` (``grid.closes_seam(axis)``) puts the last cell behind node 0.
     """
-    return eager_setup(lambda xp, arr: xp.concatenate([arr[:1], 0.5 * (arr[:-1] + arr[1:])]), jnp.asarray(profile_full))
+    return eager_setup(lambda xp, arr: xp.concatenate([seam_dual(arr) if closed else arr[:1], 0.5 * (arr[:-1] + arr[1:])]),
+                       jnp.asarray(profile_full))
 
 
-def e_node_dual_spacing_at(profile_full, k: int):
+def e_node_dual_spacing_at(profile_full, k: int, closed=False):
     """Scalar dual spacing at node ``k`` — same rule as
     :func:`e_node_dual_spacings`, evaluated on the caller's array WITHOUT the
     dtype-normalizing ``jnp.asarray``.
@@ -623,7 +645,7 @@ def e_node_dual_spacing_at(profile_full, k: int):
     cannot drift.
     """
     if k <= 0:
-        return profile_full[0]
+        return seam_dual(profile_full)[0] if closed else profile_full[0]
     return 0.5 * (profile_full[k - 1] + profile_full[k])
 
 
@@ -754,8 +776,9 @@ def _warn_float32_width_resolution(profile, axis):
 def _assert_boundary_cells(profile, boundary, axis, *, ends=(0, -1), match_each_other=False):
     """Match end cells at the caller's precision, with the declared-span floor.
 
-    ``ends`` holds the ends an absorber or a periodic seam continues. A PEC or
-    PMC wall has no cells behind it, so the cell at a wall takes any width.
+    ``ends`` holds the ends an absorber continues. A PEC or PMC wall has no
+    cells behind it and a period continues with its other end, so the cell
+    there takes any width.
     """
     if not ends or (match_each_other and len(ends) < 2):
         return
@@ -824,11 +847,11 @@ def make_nonuniform_grid(
         absorbing — see ``pec_faces`` / ``pmc_faces``).
     dx_profile, dy_profile : 1D arrays or None
         Optional per-cell x / y spacings for the physical (non-CPML)
-        interior. An x end at an absorber or a periodic seam must match
+        interior. An x end at an absorber must match
         ``dx`` within the profile's dtype resolution (at least 1e-12 m).
         Two such concrete y ends must match each other; a traced one must
         match ``dx``, the stored boundary width. The cell at a PEC or PMC
-        wall takes any width.
+        wall or at a periodic seam takes any width.
     pec_faces, pmc_faces : set of str or None
         Face labels (``x_lo``, ``x_hi``, ``y_lo``, ``y_hi``, ``z_lo``,
         ``z_hi``) where the boundary is PEC / PMC. Per-face pad count
@@ -899,8 +922,8 @@ def make_nonuniform_grid(
     from rfx.grid import axis_kinds, realized_cells
     kinds = axis_kinds(boundary_depths)
     _walls = pec_from_depths | pmc_from_depths
-    continued = {axis: tuple(end for end, side in ((0, "lo"), (-1, "hi")) if f"{axis}_{side}" not in _walls)
-                 for axis in "xy"}
+    continued = {axis: () if axis in periodic_axes else tuple(
+        end for end, side in ((0, "lo"), (-1, "hi")) if f"{axis}_{side}" not in _walls) for axis in "xy"}
     if dx_profile is None:
         nx_interior = realized_cells(domain_xy[0], dx, kinds["x"])
         dx_prof_phys = np.full(nx_interior, float(dx))
@@ -1283,9 +1306,28 @@ def position_to_index(grid: NonUniformGrid, pos: tuple[float, float, float], *,
 
 def _periodic_index(grid, axis, coordinate):
     """Grid's half-open periodic point admission and lower-node tie rule."""
-    from rfx._internal._grid_metric import nearest_uniform_index
-    ratio = coordinate / float(grid.cells(axis)[0])
-    n = grid.shape[axis]
-    if ratio < -.5 or ratio >= n + .5:
+    cells, n = grid.cells(axis), grid.shape[axis]
+    if grid.is_constant(axis):
+        ratio = coordinate / float(cells[0])
+        outside = ratio < -.5 or ratio >= n + .5
+    else:
+        outside = coordinate < -cells[-1] / 2 or coordinate >= float(np.sum(cells)) + cells[0] / 2
+    if outside:
         raise ValueError(f"position {coordinate} on axis {'xyz'[axis]!r} lies outside this axis's {n} entries")
-    return nearest_uniform_index(ratio) % n
+    return unwrapped_index(grid, axis, coordinate) % n
+
+
+def unwrapped_index(grid, axis, coordinate) -> int:
+    """Nearest node of the repeated line of a periodic axis, the lower one at a tie: node ``n`` is node 0 one period up."""
+    from rfx._internal._grid_metric import nearest_uniform_index
+    cells = grid.cells(axis)
+    if grid.is_constant(axis):
+        return nearest_uniform_index(coordinate / float(cells[0]))
+    nodes = np.concatenate(([-cells[-1], 0.], np.cumsum(cells)))
+    return _nearest_on_line(nodes, np.concatenate((cells[-1:], cells)), coordinate) - 1
+
+
+def unwrapped_node(grid, axis, index) -> float:
+    """Coordinate of node ``index`` of the repeated line of a periodic axis."""
+    turns, node = divmod(int(index), grid.shape[_normalize_axis(axis)])
+    return grid.node_of(axis, node) + turns * float(np.sum(grid.cells(axis)))

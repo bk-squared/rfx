@@ -91,7 +91,8 @@ def _axis_dual_sizes(grid, position_ijk: tuple[int, int, int]
                      ) -> tuple[float, float, float]:
     """E-node DUAL spacings ``(dual_x, dual_y, dual_z)`` at ``position_ijk``.
 
-    ``dual[k] = (d[k-1] + d[k]) / 2`` (``dual[0] = d[0]``) — the control
+    ``dual[k] = (d[k-1] + d[k]) / 2`` (``dual[0] = d[0]``, or the mean of the
+    last and the first cell across a seam) — the control
     volume the non-uniform E update actually divides its curl by. Delegates
     to :func:`rfx.nonuniform.e_node_dual_spacing_at` so there is one spelling
     of that rule. On a uniform mesh dual == primal bit-exactly, so a uniform
@@ -102,7 +103,7 @@ def _axis_dual_sizes(grid, position_ijk: tuple[int, int, int]
         return _axis_cell_sizes(grid, position_ijk)
     from rfx.model.graded_grid import e_node_dual_spacing_at
     return tuple(
-        float(e_node_dual_spacing_at(arrs[ax], int(position_ijk[ax])))
+        float(e_node_dual_spacing_at(arrs[ax], int(position_ijk[ax]), grid.closes_seam(ax)))
         for ax in range(3)
     )
 

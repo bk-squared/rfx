@@ -63,6 +63,11 @@ The two metrics, and the end entries
     dual[0] = d[0]
     dual[k] = (d[k-1] + d[k]) / 2            for k >= 1
 
+A periodic axis has no wall at node 0: its last cell lies behind it, and
+``dual[0] = (d[N-1] + d[0]) / 2`` (:func:`seam_dual`), the same for an axis
+the step wraps with its pads. ``NonUniformGrid.closes_seam`` says for which
+axis a reader closes the line, and every reader of a dual width asks it.
+
 The two inverse-metric arrays the stencil carries are derived from those,
 with one end entry each overridden (``_profile_to_inv_arrays``, CORE-C2)::
 
@@ -72,6 +77,8 @@ with one end entry each overridden (``_profile_to_inv_arrays``, CORE-C2)::
 ``inv_d_h[N-1] = 0`` is the forward difference having no ``d[N]`` to reach;
 ``inv_d_e[0] = 1/d[0]`` is the backward-difference boundary, and it is the
 same number ``1/dual[0]`` would give because ``dual[0] = d[0]``.
+On a periodic axis neither end is overridden: ``inv_d_h = 1/d`` and
+``inv_d_e = 1/dual`` at every node.
 
 Bit-for-bit, the reproducing spelling is ``_profile_to_inv_arrays(cells)``
 and NOT ``1/duals``: the inverse arrays are built by ``2/(d[k-1]+d[k])`` in
@@ -106,9 +113,10 @@ CPML sigma / kappa         ``boundaries.cpml._grid_spacings`` and     x and y: t
 waveguide-port injection   ``nonuniform``                            PRIMAL at the H plane, DUAL at
                            ``._waveguide_port_axis_metrics``, used    the E plane, on the port's own
                            by ``run_nonuniform``'s H/E apply steps    propagation axis
-periodic uniform axis      ``grid.Grid``; ``core.yee`` roll           N=L/dx cells, no pads or duplicate
-                                                                      endpoint; PRIMAL=DUAL=dx, including
-                                                                      the seam. Full-period sums count N;
+periodic axis              ``grid.Grid``, ``NonUniformGrid``;        N cells over the period, no pads or
+                           ``core.yee`` roll                          duplicate endpoint; DUAL at node 0
+                                                                      from the last and the first cell.
+                                                                      Full-period sums count N;
                                                                       index_of wraps modulo N (L -> 0).
 =========================  =========================================  ==================================
 
@@ -272,6 +280,22 @@ def round_volume_mask(lines, widths, offsets, radius):
     return distance2 <= (radius + rounding)**2
 
 
+def cell_at(nodes, d, pos: float, *, grid=None, axis=0) -> float:
+    """Size of the cell containing (or nearest to) physical position ``pos``.
+
+    With ``grid`` a position outside the period of a periodic ``axis`` is taken back into it: just below
+    node 0 lies the last cell.
+    """
+    if 'xyz'[axis] in getattr(grid, 'periodic_axes', ''):
+        pos = pos % float(grid.domain[axis])
+    x = np.asarray(nodes, dtype=np.float64)
+    dd = np.asarray(d, dtype=np.float64)
+    if x.size == 0:
+        return 1.0
+    k = int(np.clip(np.searchsorted(x, pos, side="right") - 1, 0, dd.size - 1))
+    return float(dd[k])
+
+
 def nearest_node_index(nodes, x: float, d_local: float, *, xp=None) -> int:
     """Index of the node nearest ``x`` -- the one tie rule.
 
@@ -314,6 +338,11 @@ def nearest_uniform_index(ratio) -> int:
     lower = floor(ratio)
     delta = 2.0 * (float(ratio) - lower) - 1.0
     return lower + int(delta > node_tie_tol(float(ratio), 1.0))
+
+
+def seam_dual(cells):
+    """The dual width at node 0 of a closed axis, as a one-entry array: half of the last cell and half of the first."""
+    return 0.5 * (cells[-1:] + cells[:1])
 
 
 def dual_spacings_from_cells(cells: np.ndarray) -> np.ndarray:
