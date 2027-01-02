@@ -156,11 +156,19 @@ def _replicated_like(array):
 
 
 def _window_callback(window, host, shapes, *inputs):
-    """Run on one device and replicate every output before decoding its words."""
+    """Run once and replicate every output before decoding its words.
+
+    Concrete arrays go to one device first. In compiled code, which a concrete
+    window can enter too, :func:`rfx._host_once.host_once` keeps the other
+    devices out of the exchange while the host works.
+    """
+    from rfx._host_once import host_once
     target = _replicated_like(window)
-    if target is not None:
+    if target is None or any(isinstance(value, jax.core.Tracer) for value in inputs):
+        outputs = host_once(host, shapes, *inputs, **_callback_keywords())
+    else:
         inputs = jax.device_put(inputs, target.mesh.devices.flat[0])
-    outputs = jax.pure_callback(host, shapes, *inputs, **_callback_keywords())
+        outputs = jax.pure_callback(host, shapes, *inputs, **_callback_keywords())
     return outputs if target is None else jax.device_put(outputs, target)
 
 
