@@ -271,7 +271,7 @@ sim = Simulation(freq_max=10e9, domain=(metal + 40 * cell, period, period), dx=c
                  dx_profile=np.full(133, cell), dy_profile=np.full(ny, period / ny),
                  dz_profile=np.full(nz, hz), cpml_layers=16,
                  boundary=BoundarySpec(x="cpml", y="periodic", z="periodic"))
-sim.add_material("board", eps_r=3.9, sigma=0.0164)
+sim.add_material("board", eps_r=3.9, sigma=0.0164)  # S/m; for a tan δ: constant_loss_tangent
 sim.add(Box((front, 0, 0), (front + board, period, period)), material="board")
 sim.add_thin_conductor(Box((metal, 0, 0), (metal, period, period)))
 sim.add_thin_conductor(film, sigma_bulk=1 / (sheet_r * 1e-5), thickness=1e-5)
