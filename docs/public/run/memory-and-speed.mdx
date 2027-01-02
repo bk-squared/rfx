@@ -163,6 +163,9 @@ and a run with `until_identified=True` compare the cells only.
 A refusal counts only what every run of this kind stores. So it never stops a run that fits, and a run that it lets
 pass can still be too large: plan a gradient as above.
 
+Where the memory cannot be read, nothing is refused. That is so for GPUs that belong to another JAX process, so check
+the number of time steps yourself in a run over several processes: a frequency typed in GHz instead of Hz passes there.
+
 ## The one-call preflight
 
 `ad_memory_preflight(...)` runs the planner together with
