@@ -179,9 +179,19 @@ A `"periodic"` axis joins its two faces: the field leaving one face enters the
 other. With no phase, this models an infinite array at normal incidence. An
 axis of length L has exactly L/dx cells, so the structure repeats every L; an
 explicit `dx` that does not divide L is refused with the nearest one that
-does. A periodic axis runs on a uniform or a graded mesh on one device; on a
-graded mesh the cells along that axis must all have one size. A
-phase across the cell (a Bloch condition, for oblique incidence or a scanned
+does. A periodic axis runs on a uniform or a graded mesh on one device.
+
+On a graded mesh the cells along a periodic axis may be unequal, so that a
+narrow gap gets fine cells and the rest of the period coarse ones. The
+profile must add up to L. The mesh repeats with the structure: the last cell
+lies beside the first, so keep their sizes as close as those of any other two
+neighbours. Where the period starts makes no difference: moved by whole cells
+together with its mesh, a structure gives the same fields. The cell sizes along
+a periodic axis cannot be a design variable: a traced profile there is refused.
+A design box, a flux window and a microstrip feed must lie within one period: one
+that crosses from the last cell to the first is refused by name.
+
+A phase across the cell (a Bloch condition, for oblique incidence or a scanned
 array) is not set on the boundary itself but by the source that needs it:
 
 - `add_floquet_port(..., scan_theta=..., scan_phi=...)` turns on periodic
@@ -242,7 +252,7 @@ the solver path checks that it implements every face (refusals, below).
 | `"pmc"` face | subgridded | refused | a uniform or graded mesh, on one device or several |
 | `"pmc"` face with a wire port or lumped-port S | several devices, uniform mesh | refused | a graded mesh, or one device |
 | `"periodic"` axis | multi-device, subgridded | refused | run on one device |
-| on a periodic axis: a graded cell profile along it, a plane wave with only one of y and z periodic, `interface_eps="dual_average"` or Bloch phases | graded mesh | refused | keep the cell size constant along the axis; for a plane wave at normal incidence declare both y and z periodic |
+| on a periodic axis: a traced cell profile along it, a plane wave with only one of y and z periodic, `interface_eps="dual_average"` or Bloch phases | graded mesh | refused | give the profile along the axis as numbers, equal or not; for a plane wave at normal incidence declare both y and z periodic |
 | `extract_s_matrix` or `extract_s_matrix_wire` on a model with a periodic axis | all | refused: they solved six PEC walls | `run(compute_s_params=True)` |
 | a far-field box (`add_ntff_box`) with a PEC, PMC or zero-depth absorbing face | all | refused | a finite ground plane drawn as geometry, every face absorbing |
 | a waveguide port with no CPML face | all | refused when the port is added | use CPML |

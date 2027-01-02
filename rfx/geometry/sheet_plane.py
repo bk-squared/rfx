@@ -93,7 +93,7 @@ def _sheet_plane_setup(shape, coords: GridCoords, cell_sizes=None, *,
         cell_sizes = tuple(axis_cell_sizes(n) for n in node_axes)
     requested_mid = 0.5 * (lo[a] + hi[a])
     mid = plane_coordinate(grid, a, requested_mid)
-    d_local = _local_cell(node_axes[a], cell_sizes[a], mid)
+    d_local = _local_cell(node_axes[a], cell_sizes[a], mid, grid=grid, axis=a)
     if refuse_thick and extents[a] > (d_local + node_tie_tol(lo[a], d_local)
                                     + node_tie_tol(hi[a], d_local)):
         raise ValueError(

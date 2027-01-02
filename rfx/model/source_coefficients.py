@@ -303,13 +303,11 @@ def current_source_volume(grid, position_ijk, component):
         if _a == p_axis:
             _w = (jnp.asarray(_profiles[_a])[_idx[_a]] if grid_traced
                   else float(np.asarray(_profiles[_a])[_idx[_a]]))
-        elif _idx[_a] == 0 and "xyz"[_a] in getattr(grid, "wrapped_axes", ""):
-            _w = 0.5 * (_profiles[_a][-1] + _profiles[_a][0])
         elif grid_traced:
-            _w = e_node_dual_spacing_at(jnp.asarray(_profiles[_a]), _idx[_a])
+            _w = e_node_dual_spacing_at(jnp.asarray(_profiles[_a]), _idx[_a], grid.closes_seam(_a))
         else:
             _w = float(e_node_dual_spacing_at(
-                np.asarray(_profiles[_a], dtype=np.float64), _idx[_a]))
+                np.asarray(_profiles[_a], dtype=np.float64), _idx[_a], grid.closes_seam(_a)))
         _widths.append(_w)
     dx_local, dy_local, dz_local = _widths
     return dx_local * dy_local * dz_local, grid_traced

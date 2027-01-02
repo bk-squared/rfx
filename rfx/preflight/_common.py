@@ -48,7 +48,7 @@ import json
 import numpy as np
 
 from rfx._internal._grid_metric import (
-    NODE_TOUCH_REL, cells_crossed, is_one_cell_size, nearest_node_index,
+    NODE_TOUCH_REL, cells_crossed, is_one_cell_size, nearest_node_index, normalize_axis,
 )
 from rfx.core.jax_utils import is_tracer
 from rfx.model.graded_admission import host_cells, traced_cell_mask
@@ -59,7 +59,8 @@ def local_cell(grid, axis, x):
     """Local rasterization resolution at the node nearest ``x``.
 
     Use the smaller adjacent primal cell: a coarse neighbour alone must
-    not make a conductor count as the port's own trace. The first/last
+    not make a conductor count as the port's own trace. Beside the seam of a
+    periodic axis these are the last and the first cell. Elsewhere the first/last
     node has only one physical adjacent cell; the final cells entry is a
     node-provider, not an extra cell. A traced axis retains the boundary
     tolerance because its local node cannot be resolved on the host.
@@ -74,6 +75,8 @@ def local_cell(grid, axis, x):
     cells = host_cells(grid, axis)
     from rfx.model.waveguide_mesh import host_index
     index = host_index(grid, axis, x)
+    if "xyz"[normalize_axis(axis)] in getattr(grid, "periodic_axes", ""):
+        return float(min(cells[index - 1], cells[index]))
     if index == 0 or len(cells) == 1:
         return float(cells[0])
     if index == len(cells) - 1:

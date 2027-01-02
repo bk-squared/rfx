@@ -21,7 +21,7 @@ import jax.numpy as jnp
 from rfx._traced_inputs import declared_as_pec
 from rfx.core.jax_utils import eager_setup, is_tracer, traced_or_nonzero
 from rfx._traced_refusal import TracedStructureRefusal
-from rfx._internal._grid_metric import node_tie_tol
+from rfx._internal._grid_metric import cell_at as _local_cell, node_tie_tol
 from rfx._internal._periodic import drawn_tol
 from rfx.core.yee import MaterialArrays
 from rfx.geometry.cell_table.nodes import _axis_node_positions, _uniform_axis_nodes
@@ -428,16 +428,6 @@ def _sample_material_cells(shape, coords: GridCoords, centres: GridCoords, *,
         domain_faces=domain_faces)
 
 
-def _local_cell(nodes, d, pos: float) -> float:
-    """Size of the cell containing (or nearest to) physical position ``pos``."""
-    x = np.asarray(nodes, dtype=np.float64)
-    dd = np.asarray(d, dtype=np.float64)
-    if x.size == 0:
-        return 1.0
-    k = int(np.clip(np.searchsorted(x, pos, side="right") - 1, 0, dd.size - 1))
-    return float(dd[k])
-
-
 def _nearest_plane(nodes, pos: float, d_local: float, *, what: str = "sheet",
                    name=None, axis: int = 0) -> int:
     """Node plane nearest ``pos``; an exact half-cell tie resolves LOWER
@@ -795,7 +785,7 @@ def _box_zero_axes(lo, hi):
     return [i for i in range(3) if float(hi[i]) - float(lo[i]) == 0.0]
 
 
-def _subcell_axes(lo, hi, node_axes, cell_sizes):
+def _subcell_axes(lo, hi, node_axes, cell_sizes, grid=None):
     """Axes where the drawn extent is ``0 < extent < one local cell`` (§1.5).
 
     One spelling for every shape: the test is on the DRAWN extent (the
@@ -811,7 +801,7 @@ def _subcell_axes(lo, hi, node_axes, cell_sizes):
         if ext <= 0.0:
             continue
         mid = 0.5 * (float(lo[i]) + float(hi[i]))
-        d_local = _local_cell(node_axes[i], cell_sizes[i], mid)
+        d_local = _local_cell(node_axes[i], cell_sizes[i], mid, grid=grid, axis=i)
         if ext < (d_local - node_tie_tol(lo[i], d_local)
                   - node_tie_tol(hi[i], d_local)):
             out.append((i, ext, d_local))
@@ -908,7 +898,9 @@ def wire_vertex_nodes(points, node_axes, cell_sizes, *, grid=None):
                 x = np.append(x, float(grid.domain[t]))
             k = nearest_node_index(x, p[t], _local_cell(x, cell_sizes[t], p[t]))
             idx.append(k)
-            d_here = float(np.asarray(cell_sizes[t], dtype=np.float64)[min(k, len(cell_sizes[t]) - 1)])
+            count = len(cell_sizes[t])
+            above = k % count if 'xyz'[t] in getattr(grid, 'periodic_axes', '') else min(k, count - 1)
+            d_here = float(np.asarray(cell_sizes[t], dtype=np.float64)[above])
             d_min = d_here if d_min is None else min(d_min, d_here)
         nodes.append(tuple(idx))
     return nodes, d_min
@@ -965,7 +957,7 @@ def wire_filament_nodes(points, radius, node_axes, cell_sizes, *, grid=None):
     return nodes
 
 
-def _static_wire_min_cell(points, node_axes, cell_sizes):
+def _static_wire_min_cell(points, node_axes, cell_sizes, grid=None):
     """Local radius cutoff from host metrics, without reading traced nodes.
 
     A constant static profile needs no vertex index. A graded profile needs
@@ -975,7 +967,7 @@ def _static_wire_min_cell(points, node_axes, cell_sizes):
     """
     from rfx._internal._grid_metric import nearest_node_index
     if not any(map(is_tracer, (*node_axes, *cell_sizes))):
-        nodes, minimum = wire_vertex_nodes(points, node_axes, cell_sizes)
+        nodes, minimum = wire_vertex_nodes(points, node_axes, cell_sizes, grid=grid)
         if all(node == nodes[0] for node in nodes):
             return minimum
     widths = []
@@ -996,7 +988,8 @@ def _static_wire_min_cell(points, node_axes, cell_sizes):
                     "to locate the wire vertices and decide 0 < a < 0.5*d_min.")
             x = np.asarray(axis, dtype=np.float64)
             indices = [nearest_node_index(x, p[t], _local_cell(x, d, p[t])) for p in points]
-            widths.append(min((d[max(0, i-1)] + d[min(i, len(d)-1)]) / 2 for i in indices))
+            below = np.r_[d[-1 if 'xyz'[t] in getattr(grid, 'periodic_axes', '') else 0], d[:-1]]
+            widths.append(min((below[i] + d[i]) / 2 for i in indices))
     axes = {a for start, stop in zip(points, points[1:])
             for a in range(3) if start[a] != stop[a]}
     if len(axes) == 1:
@@ -1070,7 +1063,7 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
                 shape, coords, cell_sizes, normal_axis=zero[0], name=name, grid=grid,
                 nominal_grid=nominal_grid), None
         if not traced:
-            subcell = _subcell_axes(lo, hi, node_axes, cell_sizes)
+            subcell = _subcell_axes(lo, hi, node_axes, cell_sizes, grid)
             if subcell:
                 _refuse_subcell(subcell, shape, name, part)
         mask = pec_volume_cell_mask(shape, centres, cell_sizes, grid=grid, domain_faces=domain_faces)
@@ -1095,7 +1088,7 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
             raise NotImplementedError(
                 f"PEC PolylineWire {name!r} of radius 0 on a traced mesh needs nominal_profiles= for the traced axis: "
                 "the declared widths tell which nodes it runs through")
-        if wire_traced and radius < .5 * _static_wire_min_cell(pts, node_axes, wire_sizes):
+        if wire_traced and radius < .5 * _static_wire_min_cell(pts, node_axes, wire_sizes, grid):
             raise NotImplementedError("PEC PolylineWire radius requires static nodes at the wire on a traced mesh")
     if pts is not None and radius is not None and not wire_traced:
         nodes = wire_filament_nodes(pts, radius, node_axes, wire_sizes, grid=grid)
@@ -1159,7 +1152,7 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
                 raise TracedShapeDimensionError(
                     f"A PEC {kind} with a traced {fields} cannot check its resolved "
                     f"volume. Use a concrete {fields} outside jit/vmap.")
-            subcell = _subcell_axes(bb_lo, bb_hi, node_axes, cell_sizes)
+            subcell = _subcell_axes(bb_lo, bb_hi, node_axes, cell_sizes, grid)
             if subcell:
                 _refuse_subcell(subcell, shape, name, part)
     mask = pec_volume_cell_mask(shape, centres, cell_sizes, grid=grid, domain_faces=domain_faces)

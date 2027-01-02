@@ -230,7 +230,7 @@ def test_graded_s_param_n_steps_alone_is_an_explicit_request(periodic):
 def _periodic_lane_refused(kind):
     sim = Simulation(freq_max=10e9, domain=(.009, .008, .008), dx=.001,
                      boundary={"x": "periodic", "y": "pec", "z": "pec"},
-                     **({"dx_profile": np.array([1.2, 1, .8, 1, 1, 1.2, 1, .8, 1]) * 1e-3}
+                     **({"dx_profile": np.full(9, 1e-3), "interface_eps": "dual_average"}
                         if kind == "graded" else {}))
     sim.add_port((.003, .004, .003), "ez", extent=.002, waveform=GaussianPulse(f0=5e9))
     if kind == "subgridded":
@@ -239,7 +239,7 @@ def _periodic_lane_refused(kind):
 
 
 @pytest.mark.parametrize("kind,message", [
-    ("graded", "Graded periodic axis 'x' requires a constant profile"),
+    ("graded", "interface_eps='dual_average' with graded periodic axes 'x' is not implemented"),
     ("subgridded", "a periodic axis is not carried by the subgridded run() lane"),
 ])
 def test_periodic_s_preflight_keeps_the_lane_refusal(before_step, kind, message):

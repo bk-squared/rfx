@@ -5,8 +5,7 @@ Build probes stop after the real material builder, before time stepping. The
 public realized record is read separately where the lane exposes one.
 Not reached: GPU resonance/settling/passivity measurements;
 subgrid forward refuses refinement; subgrid run refuses Lorentz poles;
-graded/distributed runs refuse Kerr material; a periodic axis refuses a varying
-profile (the graded periodic fixtures grade the other two axes). The subgrid fine lane has no
+graded/distributed runs refuse Kerr material. The subgrid fine lane has no
 public fine realized record, so its actual rasterizer output is inspected.
 The collapsed-axis slab has sixteen material cells from four x cells times four y cells.
 """
@@ -36,8 +35,7 @@ def _scene(offset, graded=False, periodic=False, rich=False, smoothing=False, ke
     lo, hi = nodes[3] + offset * widths[3], nodes[8] + offset * widths[8]
     sim = Simulation(10e9, (12 * DX,) * 3, dx=DX, cpml_layers=0,
                      boundary=BoundarySpec(x='periodic', y='pec', z='pec') if periodic else 'pec',
-                     **({f'd{a}_profile': (np.full(12, DX) if periodic and a == 'x' else widths)
-                         for a in 'xyz'} if graded else {}), **kw)
+                     **({f'd{a}_profile': widths for a in 'xyz'} if graded else {}), **kw)
     props = dict(eps_r=4.)
     if rich:
         props.update(sigma=.2, mu_r=1.5)
@@ -48,7 +46,7 @@ def _scene(offset, graded=False, periodic=False, rich=False, smoothing=False, ke
     sim.add_material('box', **props)
     shape = Box((lo,) * 3, (hi,) * 3)
     sim.add(shape, material='box')
-    nodes = (np.arange(13) * DX if periodic else nodes, nodes, nodes)
+    nodes = (nodes, nodes, nodes)
     indices = tuple(tuple(int(np.flatnonzero(np.isclose(abs(axis_nodes - face),
                                               np.min(abs(axis_nodes - face)), rtol=0, atol=1e-15))[0]) for face in (lo, hi))
                     for axis_nodes in nodes)
@@ -346,14 +344,6 @@ def test_graded_kerr_not_reached_refuses_nonlinearity(distributed):
     devices = host_devices(2) if distributed else None
     with pytest.raises(NotImplementedError, match='Kerr|chi3|χ³'):
         sim.run(n_steps=1, skip_preflight=True, **(dict(devices=devices) if devices else {}))
-
-
-def test_varying_periodic_profile_not_reached_refuses_grading():
-    sim = Simulation(10e9, (12 * DX,) * 3, dx=DX, cpml_layers=0,
-                     boundary=BoundarySpec(x='periodic', y='pec', z='pec'),
-                     dx_profile=FACTORS * DX)
-    with pytest.raises(NotImplementedError, match='constant profile'):
-        sim.run(n_steps=1, skip_preflight=True)
 
 
 @pytest.mark.parametrize('offset', [.3, .5, .7])

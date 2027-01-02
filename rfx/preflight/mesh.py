@@ -92,6 +92,7 @@ from rfx._internal._grid_metric import NODE_TIE_REL, is_one_cell_size, node_tie_
 from rfx.core.jax_utils import is_tracer
 from rfx.geometry.csg import Box, Cylinder, Sphere
 from rfx.geometry.mesh_import import MeshShape
+from rfx.model.graded_admission import adjacent_ratios, seam_remedy
 
 from rfx.preflight._common import (
     _fmt_freq,
@@ -502,7 +503,7 @@ def _validate_thin_metal_on_nu_mesh(self) -> None:
                 if max(planes) - min(planes) > _THIN_SLAB_MAX_CELL_LAYERS:
                     continue
             for k in planes:
-                if k - 1 < 0 or k >= d.size:
+                if k == 0 and not ctx.periodic[axis_idx] or k >= d.size:
                     continue
                 d_below = float(d[k - 1])
                 d_above = float(d[k])
@@ -649,7 +650,7 @@ def _validate_cfg_multiband_grading(self, _w) -> None:
                 not_judged(None, "_validate_cfg_multiband_grading")
             continue
         p = np.asarray(profile, dtype=float)
-        ratios = p[1:] / p[:-1]
+        ratios = adjacent_ratios(p, ax_name in self._periodic_axes)
         max_ratio = float(np.max(np.maximum(ratios, 1.0 / ratios)))
         cap = (self._MULTIBAND_RATIO_CAP if ax_name == "z"
                else self._INPLANE_RATIO_CAP)
@@ -675,7 +676,7 @@ def _validate_cfg_multiband_grading(self, _w) -> None:
                     f"rfx.smooth_grading) to stay inside the "
                     f"validated envelope, "
                     f"or accept it and say so in the report. STALE-IF: "
-                    f"the support-matrix row raises the cap.",
+                    f"the support-matrix row raises the cap.{seam_remedy(ax_name, self._periodic_axes)}",
                     code="nu_grading_ratio_beyond_validated_cap",
                     source="_validate_cfg_multiband_grading",
                 ),
@@ -817,7 +818,7 @@ def _validate_cfg_thin_conductor_graded_node(self, _w) -> None:
             continue
         k = int(hit[0])
 
-        if k == 0 or k >= d.size:
+        if k == 0 and "xyz"[n_axis] not in (self._periodic_axes or "") or k >= d.size:
             continue
         d_below, d_above = float(d[k - 1]), float(d[k])
         small, large = sorted((d_below, d_above))
@@ -852,8 +853,8 @@ def _graded_node_report(self, axis: int, coord: float):
 
     Concrete profiles only (a tracer profile is skipped, matching the
     check). The node is located with ``node_positions_from_profile``
-    — the production node convention — not a hand-rolled rule. ``k == 0`` and ``k >= d.size`` are matched by
-    construction and never report.
+    — the production node convention — not a hand-rolled rule. An end node lies between two cells only on a periodic
+    axis, where the last cell is below the first node.
     """
     from rfx._internal._grid_metric import nearest_node_index
     from rfx.model.graded_grid import node_positions_from_profile
@@ -869,7 +870,9 @@ def _graded_node_report(self, axis: int, coord: float):
     nodes = np.asarray(node_positions_from_profile(d), dtype=np.float64)
     from rfx.geometry.rasterize_grid import _local_cell
     k = nearest_node_index(nodes, coord, _local_cell(nodes, d, coord))
-    if k <= 0 or k >= d.size:
+    if "xyz"[axis] in (self._periodic_axes or ""):
+        k %= d.size
+    elif k <= 0 or k >= d.size:
         return None
     d_below, d_above = float(d[k - 1]), float(d[k])
     small, large = sorted((d_below, d_above))

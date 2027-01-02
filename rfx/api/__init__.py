@@ -337,7 +337,8 @@ class Simulation(
             domain, dx_profile, dy_profile, dz_profile, dt=dt, snap=snap,
             dt_min_cell=dt_min_cell, nominal_profiles=nominal_profiles,
             multiband_ratio_cap=self._MULTIBAND_RATIO_CAP,
-            inplane_ratio_cap=self._INPLANE_RATIO_CAP)
+            inplane_ratio_cap=self._INPLANE_RATIO_CAP,
+            periodic_axes=spec.periodic_axes() if spec else "")
 
         if _explicit_spec:
             self._pec_faces = spec.pec_faces()

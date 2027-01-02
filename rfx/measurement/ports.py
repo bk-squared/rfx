@@ -57,7 +57,8 @@ def lumped_wire_owner(grid, component, live_cells, *, nu, pmc_faces, periodic,
         length_axis = 'xyz'.index(h_component[1])
         c = _port_cells(grid, length_axis, nu)
         p = mid[length_axis]
-        width = _metric_scalar(c[p] if not nu or p == 0 else (c[p-1]+c[p])*0.5)
+        alone = not nu or p == 0 and not grid.closes_seam(length_axis)
+        width = _metric_scalar(c[p] if alone else (c[p-1]+c[p])*0.5)
         wraps = periodic[back_axis] or grid.shape[back_axis] == 1
         factor = 1
         if not wraps and mid[back_axis] == 0 and f'{"xyz"[back_axis]}_lo' in faces:

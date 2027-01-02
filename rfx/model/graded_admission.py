@@ -156,7 +156,7 @@ def judge_declared_z(declared_z, dz_total, snap="strict", *, stacklevel=2):
 
 def admit_graded_profiles(domain, dx_profile, dy_profile, dz_profile, *,
                           dt=None, dt_min_cell=None, nominal_profiles=None, snap="strict",
-                          multiband_ratio_cap=None, inplane_ratio_cap=None):
+                          multiband_ratio_cap=None, inplane_ratio_cap=None, periodic_axes=""):
     """Return ``(domain, nominal_cells)`` for the declared graded mesh.
 
     Concrete x/y profiles set their extents. A concrete z profile checks a
@@ -218,7 +218,7 @@ def admit_graded_profiles(domain, dx_profile, dy_profile, dz_profile, *,
         nominal[axis] = NominalProfile(nominal[axis], window)
     if multiband_ratio_cap is not None and inplane_ratio_cap is not None:
         warn_abrupt_grading(dx_profile, dy_profile, dz_profile,
-                            multiband_ratio_cap, inplane_ratio_cap)
+                            multiband_ratio_cap, inplane_ratio_cap, periodic_axes)
     from rfx.model.realization_reference import retain_declared_domain
     result = retain_declared_domain(domain, list(declared_domain) if early_outcome else declared_domain)
     if early_outcome is not None:
@@ -227,9 +227,24 @@ def admit_graded_profiles(domain, dx_profile, dy_profile, dz_profile, *,
     return result, nominal
 
 
+def adjacent_ratios(cells, periodic=False):
+    """Each cell over the one before it; on a periodic axis the first over the last too."""
+    return (cells / np.roll(cells, 1)) if periodic else cells[1:] / cells[:-1]
+
+
+def seam_remedy(axis, periodic_axes):
+    """What the grading advice adds on a periodic axis, where the last cell lies beside the first."""
+    if axis not in (periodic_axes or ""):
+        return ""
+    return (f" The {axis} axis is periodic, so its last cell lies beside its first. rfx.smooth_grading does not "
+            "compare these two: give them close sizes yourself.")
+
+
 def warn_abrupt_grading(dx_profile, dy_profile, dz_profile,
-                        multiband_ratio_cap, inplane_ratio_cap):
+                        multiband_ratio_cap, inplane_ratio_cap, periodic_axes=""):
     """Warn when adjacent cells of a concrete profile differ by more than its axis cap.
+
+    On a periodic axis the last and the first cell are adjacent too.
 
     ``multiband_ratio_cap`` applies to ``dz_profile``, ``inplane_ratio_cap`` to
     ``dx_profile`` and ``dy_profile``. The warning points at the line that built
@@ -246,7 +261,7 @@ def warn_abrupt_grading(dx_profile, dy_profile, dz_profile,
                 and len(_profile) > 1):
             import warnings as _w
             _p = np.asarray(_profile, dtype=float)
-            ratios = _p[1:] / _p[:-1]
+            ratios = adjacent_ratios(_p, _axis_name[1] in periodic_axes)
             max_ratio = float(np.max(np.maximum(ratios, 1.0 / ratios)))
             if max_ratio > _cap + 1e-6:
                 _w.warn(
@@ -255,7 +270,8 @@ def warn_abrupt_grading(dx_profile, dy_profile, dz_profile,
                     "docs/guides/support_matrix.md, "
                     "'Multi-band graded mesh'). This may cause "
                     "numerical reflections. Use "
-                    f"rfx.smooth_grading({_axis_name}) to fix.", AccuracyWarning,
+                    f"rfx.smooth_grading({_axis_name}) to fix."
+                    f"{seam_remedy(_axis_name[1], periodic_axes)}", AccuracyWarning,
                     stacklevel=4,
                 )
 

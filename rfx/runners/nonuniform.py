@@ -10,7 +10,7 @@ from rfx._warning_origin import user_stacklevel
 from rfx.errors import ConfigurationWarning, RfxRefusal
 from rfx.model.graded_admission import host_cells
 
-from rfx._internal._grid_metric import field_index
+from rfx._internal._grid_metric import DECLARED_SPAN_TOL_M, field_index
 from rfx.measurement.plane_records import time_recorded_dft_selection, named_plane_records
 
 import warnings
@@ -139,15 +139,14 @@ def build_nonuniform_grid(
     if dx is None:
         dx = C0 / freq_max / 20.0
     from rfx.grid import _periodic_resolution, cells_spanning, axis_kinds, realized_cells
-    from rfx.model.realization_reference import float_extents
+    from rfx.model.realization_reference import float_extents, retain_declared_domain
     from rfx.boundaries.depths import resolve_face_depths
     depths = boundary_depths if boundary_depths is not None else resolve_face_depths(
         budget=cpml_layers, absorbing_axes=cpml_axes, pec_faces=pec_faces or (),
         pmc_faces=pmc_faces or (), periodic_axes=periodic_axes, face_layers=face_layers)
     kinds = axis_kinds(depths)
     profiles = dict(zip("xyz", (dx_profile, dy_profile, dz_profile)))
-    periodic_axes = "".join(a for a in periodic_axes if profiles[a] is None or (
-        not is_tracer(profiles[a]) and np.all(np.asarray(profiles[a]) == np.asarray(profiles[a])[0])))
+    periodic_axes = "".join(a for a in periodic_axes if not is_tracer(profiles[a]))
     implicit = "".join(a for a in periodic_axes if profiles[a] is None)
     dx = _periodic_resolution(
         domain, implicit, dx, automatic=automatic,
@@ -155,12 +154,21 @@ def build_nonuniform_grid(
     for axis in periodic_axes:
         profile = profiles[axis]
         if profile is not None:
-            _periodic_resolution(domain, axis, float(profile[0]), automatic=False)
-            length, spacing = domain["xyz".index(axis)], float(profile[0])
-            if len(profile) != cells_spanning(length, spacing):
+            length, cells = domain["xyz".index(axis)], np.asarray(profile, dtype=np.float64)
+            if np.all(cells == cells[0]):
+                _periodic_resolution(domain, axis, float(cells[0]), automatic=False)
+                realized, spans = len(cells) * float(cells[0]), len(cells) == cells_spanning(length, float(cells[0]))
+            else:
+                realized, precision = float(np.sum(cells)), np.finfo(np.result_type(np.asarray(profile), np.float32))
+                spans = abs(realized - length) <= max(DECLARED_SPAN_TOL_M, 4 * float(precision.eps) * realized)
+                if spans and abs(realized - length) > DECLARED_SPAN_TOL_M:
+                    domain = retain_declared_domain(
+                        tuple(realized if a == axis else x for a, x in zip("xyz", domain)),
+                        getattr(domain, "declared", domain))
+            if not spans:
                 raise ValueError(
                     f"periodic axis {axis!r}: declared period {length:.12g} m differs "
-                    f"from realized period {len(profile) * spacing:.12g} m")
+                    f"from realized period {realized:.12g} m")
     snap = snap if dz_profile is not None else "declared"
     if dz_profile is None:
         nz_phys = realized_cells(domain[2], dx, kinds["z"])

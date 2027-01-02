@@ -228,7 +228,7 @@ def admit_dc_film(shape, grid, *, snap='strict', emit=True, judge_area=True, ohm
     ``rfx.mesh_edges.CHECKED_FILM_OHMS`` a Box whose solved edges fit its
     drawing passes with fewer covered cells.
     """
-    from rfx._internal._periodic import periodic_mask, plane_coordinate
+    from rfx._internal._periodic import periodic_mask
     from rfx.preflight._not_judged import not_judged
     from rfx.geometry.rasterize_grid import _local_cell
     from rfx.preflight._common import PreflightWarning
@@ -296,8 +296,7 @@ def admit_dc_film(shape, grid, *, snap='strict', emit=True, judge_area=True, ohm
         view[normal] = len(layer)
         return DCFilmGeometry(footprint & layer.reshape(view), normal, None, None)
     with jax.ensure_compile_time_eval():
-        local = _local_cell(coords[normal], np.asarray(grid.cells(normal)),
-                            plane_coordinate(grid, normal, mid))
+        local = _local_cell(coords[normal], np.asarray(grid.cells(normal)), mid, grid=grid, axis=normal)
         from rfx._internal._grid_metric import node_tie_tol
         if extents[normal] > (local + node_tie_tol(lo[normal], local)
                               + node_tie_tol(hi[normal], local)):
@@ -409,7 +408,7 @@ def dc_film_plane(shape, grid):
         local = widths[jnp.clip(jnp.searchsorted(nodes, mid) - 1, 0, len(widths) - 1)]
         plane = nearest_node_index(nodes, mid, local, xp=jnp)
     else:
-        local = _local_cell(nodes, np.asarray(grid.cells(normal)), mid)
+        local = _local_cell(nodes, np.asarray(grid.cells(normal)), mid, grid=grid, axis=normal)
         plane = nearest_node_index(nodes, mid, local)
     if periodic:
         plane = jnp.where(plane == len(nodes) - 1, 0, plane) if is_tracer(plane) else (
@@ -464,7 +463,7 @@ def _fold_dc_plane(grid, conductor, materials, mask, normal, share=None):
     field = jnp.broadcast_to(jnp.expand_dims(cover, normal), materials.sigma.shape)
     periodic = tuple(a in getattr(grid, 'periodic_axes', '') for a in 'xyz')
     weights = edge_coverage_weights(grid, field.astype(dtype), periodic)
-    dual = (e_node_dual_spacings((grid.dx_arr, grid.dy_arr, grid.dz)[normal])[plane]
+    dual = (e_node_dual_spacings((grid.dx_arr, grid.dy_arr, grid.dz)[normal], grid.closes_seam(normal))[plane]
             if hasattr(grid, 'dx_arr') else float(grid.duals(normal)[0]))
     sigma, thickness, over = (jnp.asarray(v, dtype) for v in (conductor.sigma_bulk, conductor.thickness, 1 / dual))
     density = rounded_value(rounded_value(sigma * thickness) * over)
@@ -568,6 +567,15 @@ def warn_dc_films(sim, warn):
                     loc=f'thin_conductors[{i}]'))
 
 
+def _film_cell(grid, normal, mid):
+    """The cell a film lies in along a periodic normal axis; elsewhere its images decide nothing."""
+    from rfx.geometry.rasterize_grid import _local_cell
+    cells = grid.cells(normal)
+    if 'xyz'[normal] not in grid.periodic_axes or is_tracer(mid):
+        return float(cells[0])
+    return _local_cell(_grid_coords(grid)[normal], cells, mid, grid=grid, axis=normal)
+
+
 def dc_cell_mask(shape, grid):
     """Sample in-plane cell centres, retaining normal plane identification."""
     lo, hi = sheet_bounds(shape)
@@ -576,13 +584,14 @@ def dc_cell_mask(shape, grid):
     sample = list(footprint_sample_coords(grid, tangents, carrier="cell"))
     if getattr(grid, 'periodic_axes', ''):
         from rfx._internal._periodic import periodic_mask, plane_coordinate
-        if normal is not None and hi[normal] - lo[normal] <= float(grid.cells(normal)[0]):
+        if normal is not None:
             mid = .5 * (lo[normal] + hi[normal])
-            shift = mid - plane_coordinate(grid, normal, mid)
-            if shift:
-                sample[normal] = sample[normal] + shift
-            return periodic_mask(grid, shape, sample,
-                                 axes=tuple(a for a in range(3) if a != normal))
+            if hi[normal] - lo[normal] <= _film_cell(grid, normal, mid):
+                shift = mid - plane_coordinate(grid, normal, mid)
+                if shift:
+                    sample[normal] = sample[normal] + shift
+                return periodic_mask(grid, shape, sample,
+                                     axes=tuple(a for a in range(3) if a != normal))
         return periodic_mask(grid, shape, sample)
     return shape.mask_on_coords(*sample)
 
@@ -697,7 +706,7 @@ def fold_thin_conductor(grid, conductor, materials, pec_mask=None, *,
         geometry_masks.append((geometry_key, mask))
     dual = None if nonuniform else float(grid.duals(0)[0])
     if nonuniform:
-        dual = e_node_dual_spacings((grid.dx_arr, grid.dy_arr, grid.dz)[normal])
+        dual = e_node_dual_spacings((grid.dx_arr, grid.dy_arr, grid.dz)[normal], grid.closes_seam(normal))
         view = [1, 1, 1]
         view[normal] = len(dual)
         dual = dual.reshape(view)

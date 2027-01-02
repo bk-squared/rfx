@@ -155,12 +155,13 @@ class MovedBodies:
             from rfx.materials.thin_conductor import sheet_bounds
             thin = tuple((*sheet_bounds(shape), shape, name, part) for shape, name, part in self.unsized)
 
+            grid, nodes, _, sizes, _ = self.live
+
             def size(nodes, sizes):
                 for low, high, *body in thin:
-                    if low is not None and (short := _subcell_axes(low, high, nodes, sizes)):
+                    if low is not None and (short := _subcell_axes(low, high, nodes, sizes, grid)):
                         _refuse_subcell(short, *body)
 
-            _, nodes, _, sizes, _ = self.live
             _stop("size of a metal volume", size, (nodes.x, nodes.y, nodes.z), tuple(sizes))
         if self.metal:
             metal, held = zip(*self.metal)

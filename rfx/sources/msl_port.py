@@ -461,7 +461,8 @@ def _axis_cell_size(grid, axis: str, idx: int) -> float:
 def _axis_dual_size(grid, axis: str, idx: int) -> float:
     """E-node DUAL spacing at index ``idx`` along ``axis``.
 
-    ``dual[k] = (d[k-1] + d[k]) / 2`` (``dual[0] = d[0]``) — the control
+    ``dual[k] = (d[k-1] + d[k]) / 2`` (``dual[0] = d[0]``, or the mean of the
+    last and the first cell across a seam) — the control
     volume the non-uniform E update divides its curl by. Delegates to
     :func:`rfx.nonuniform.e_node_dual_spacing_at` so this repo has one
     spelling of the rule. On a uniform mesh dual == primal bit-exactly, so
@@ -482,7 +483,7 @@ def _axis_dual_size(grid, axis: str, idx: int) -> float:
             dtype=np.float64,
         )
         clamped = max(0, min(int(idx), int(per_cell.shape[0]) - 1))
-        return float(e_node_dual_spacing_at(per_cell, clamped))
+        return float(e_node_dual_spacing_at(per_cell, clamped, grid.closes_seam(axis)))
     return _axis_cell_size(grid, axis, idx)
 
 
@@ -987,7 +988,8 @@ def _msl_coord_for_index(grid, axis: str, target_i: int) -> float:
     n_axis = int(getattr(grid, {"x": "nx", "y": "ny", "z": "nz"}[axis]))
     pad = int(getattr(grid, f"pad_{axis}_lo", 0))
     if axis in getattr(grid, 'periodic_axes', ''):
-        return grid.node_of(axis, grid.index_of(axis, int(target_i) * float(grid.cells(axis)[0])))
+        from rfx.model.graded_grid import unwrapped_node
+        return grid.node_of(axis, grid.index_of(axis, unwrapped_node(grid, axis, target_i)))
     clamped = max(0, min(int(target_i), n_axis - 1))
     u = clamped - pad
     arr_attr = {"x": "dx_arr", "y": "dy_arr", "z": "dz"}[axis]
@@ -1143,8 +1145,8 @@ def msl_probe_x_coords(
     i3 = i2 + sign * n_spacing_cells
     if prop in getattr(grid, 'periodic_axes', ''):
         from rfx._internal._periodic import interval_coordinates
-        width = float(grid.cells(prop)[0])
-        interval_coordinates(grid, _MSL_AXIS_INDEX[prop], i_feed * width, i3 * width)
+        from rfx.model.graded_grid import unwrapped_node
+        interval_coordinates(grid, _MSL_AXIS_INDEX[prop], *(unwrapped_node(grid, prop, i) for i in (i_feed, i3)))
     return (
         _msl_coord_for_index(grid, prop, i1),
         _msl_coord_for_index(grid, prop, i2),
@@ -1177,9 +1179,9 @@ def msl_probe_x_coords_n(
     sign = int(sign_f)
     if prop in getattr(grid, 'periodic_axes', ''):
         from rfx._internal._periodic import interval_coordinates
+        from rfx.model.graded_grid import unwrapped_node
         end = i_feed + sign * (n_offset_cells + (n_probes - 1) * n_spacing_cells)
-        width = float(grid.cells(prop)[0])
-        interval_coordinates(grid, _MSL_AXIS_INDEX[prop], i_feed * width, end * width)
+        interval_coordinates(grid, _MSL_AXIS_INDEX[prop], *(unwrapped_node(grid, prop, i) for i in (i_feed, end)))
     return tuple(
         _msl_coord_for_index(
             grid, prop, i_feed + sign * (n_offset_cells + n * n_spacing_cells)

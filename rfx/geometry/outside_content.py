@@ -163,7 +163,7 @@ def _outside_images(grid, shape, h_max):
 
     def images(a):
         padding = h_max if h_max is not None else max(float(grid.domain[b]) for b in range(3))
-        return _fill_image_range(grid, shape, a, padding=.5 * float(host_cells(grid, a)[0]) + padding)
+        return _fill_image_range(grid, shape, a, padding=.5 * float(np.max(host_cells(grid, a))) + padding)
 
     return product(*(images(a) if 'xyz'[a] in grid.periodic_axes else (0,) for a in range(3)))
 

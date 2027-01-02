@@ -518,7 +518,7 @@ def plot_rasterized_slice(
             from rfx._internal._grid_metric import nearest_node_index
             from rfx.geometry.rasterize_grid import _local_cell
             k = nearest_node_index(coords[axis], pos,
-                                   _local_cell(coords[axis], grid.cells(axis), pos))
+                                   _local_cell(coords[axis], grid.cells(axis), pos, grid=grid, axis=axis))
             if n_along > 1:
                 w_lo = (float(coords[axis][k] - coords[axis][k - 1])
                         if k > 0 else None)
@@ -746,7 +746,7 @@ def plot_stack_profile(
         for a, value in zip(keep, at):
             pos = plane_coordinate(grid, a, float(value))
             picked.append(nearest_node_index(coords[a], pos,
-                          _local_cell(coords[a], grid.cells(a), pos)))
+                          _local_cell(coords[a], grid.cells(a), pos, grid=grid, axis=a)))
         i0, i1 = picked
     take = [0, 0, 0]
     take[keep[0]], take[keep[1]], take[axis] = i0, i1, slice(None)
