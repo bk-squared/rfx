@@ -9,4 +9,6 @@
   cover the last and the first cell too.
 - The automatic mesh runs with a periodic z axis. A layer at the end of the period gave a resonance within 0.06 % of a
   mesh of 200 equal cells.
+- On a published bandpass surface with 0.15 mm gaps in a period of 5.8 mm, the four band edges agree with openEMS on the
+  same cells within 0.003 %, and with the HFSS curve in the paper within 0.5 %.
 - A profile traced along a periodic axis is still refused, and so are Bloch phases, a Floquet port and several devices.
